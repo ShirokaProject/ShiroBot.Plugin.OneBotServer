@@ -9,7 +9,7 @@
     <ShiroBotPluginSharedAssemblies>ShiroBot.Model.QQ;ShiroBot.Model.Discord;ShiroBot.Model.Telegram</ShiroBotPluginSharedAssemblies>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="ShiroBot.SDK" Version="1.0.5" />
+    <PackageReference Include="ShiroBot.SDK" Version="1.0.6" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.12" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

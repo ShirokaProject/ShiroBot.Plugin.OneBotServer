@@ -1,7 +1,5 @@
 # ShiroBot OneBot Server
 
-`v0.2.8` 使用 ShiroBot SDK `1.0.5`，需要宿主 `1.0.5` 和 QQ Model ABI `1.2`。
-
 `ShiroBot.Plugin.OneBotServer` 将 ShiroBot 已加载适配器的通用消息能力转换为 OneBot 11 服务，并在可用时提供 QQ 扩展能力。
 
 插件支持：
@@ -19,9 +17,9 @@
 ## 运行要求
 
 - .NET 11
-- ShiroBot 1.0.5 或更高版本
-- `ShiroBot.Model.QQ` 1.0.5 或更高版本
-- `ShiroBot.SDK` NuGet 1.0.5
+- ShiroBot 1.0.6 或更高版本
+- `ShiroBot.Model.QQ` ABI 1.3 或更高兼容版本
+- `ShiroBot.SDK` NuGet 1.0.6
 - 至少一个已加载的适配器实例
 
 插件本身不连接平台。普通消息 API 使用 SDK 的平台无关模型；群管理、好友、文件和其他 QQ 扩展 action 需要适配器实现相应的可选 SDK 接口，否则会返回明确的 unsupported 错误。
@@ -340,7 +338,7 @@ X-Signature: sha1=<签名>   # 配置 secret 时
 
 ## Action 支持
 
-插件注册了参考实现中的全部 123 个 Action 名称：
+插件注册的 Action 包括：
 
 - 38 个 OneBot 11 标准 Action
 - 快速操作 Action
@@ -380,6 +378,18 @@ action_async_rate_limited
   "data": null
 }
 ```
+
+### QQ 原始发包
+
+能访问 OneBot 端点的客户端可以调用以下接口。端点绑定的适配器需提供 `IQPacketApi`，例如支持该接口的 Lagrange V2 适配器。
+
+| 兼容接口 | 请求字段 | OneBot 响应的 `data` |
+| --- | --- | --- |
+| NapCat `send_packet` | `cmd`、`data` | 十六进制字符串 |
+| Lagrange.OneBot `.send_packet` | `command`、`data` | `{ result, sequence, retcode, extra }` |
+| LLOneBot `send_pb` | `cmd`、`hex` | `{ hex }` |
+
+`cmd` 和 `command` 可互用，同时填写时必须一致。请求体使用十六进制传输，已编码的 Protobuf 和 JCE 请求都使用同一字段。三个入口均使用端点绑定的 QQ 会话。
 
 ## 消息 ID
 

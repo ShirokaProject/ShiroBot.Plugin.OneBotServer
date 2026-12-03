@@ -9,6 +9,9 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using ShiroBot.Model.QQ;
+using ShiroBot.Plugin.OneBotServer.Actions;
+using ShiroBot.Plugin.OneBotServer.Bridges;
 using ShiroBot.Plugin.OneBotServer.Protocol;
 using ShiroBot.Plugin.OneBotServer.Transports;
 
@@ -17,6 +20,37 @@ namespace ShiroBot.Plugin.OneBotServer.Tests;
 [TestClass]
 public sealed class OneBotTransportIntegrationTests
 {
+    [TestMethod]
+    public async Task LagrangePacketAction_WorksOverHttpAndWebSocketWithoutAnAccessToken()
+    {
+        var handler = new OneBotActionDispatcher(new PacketEchoFacade());
+        await using var server = await OneBotKestrelServer.StartAsync(
+            new OneBotServerOptions(["http://127.0.0.1:0"], "10001"), handler);
+        using var client = CreateClient(server);
+        using var request = new StringContent("""{"command":"Test.Packet","data":"02"}""", Encoding.UTF8, "application/json");
+        using var httpResponse = await client.PostAsync(".send_packet", request);
+        Assert.AreEqual(HttpStatusCode.OK, httpResponse.StatusCode);
+        using var httpData = JsonDocument.Parse(await httpResponse.Content.ReadAsByteArrayAsync());
+        Assert.AreEqual("02", httpData.RootElement.GetProperty("data").GetProperty("result").GetString());
+
+        using var socket = new ClientWebSocket();
+        var uri = new UriBuilder(client.BaseAddress!) { Scheme = "ws", Path = "/api" };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await socket.ConnectAsync(uri.Uri, timeout.Token);
+        var frame = """{"action":".send_packet","params":{"command":"Test.Packet","data":"03"},"echo":"packet"}"""u8.ToArray();
+        await socket.SendAsync(frame, WebSocketMessageType.Text, true, timeout.Token);
+        using var response = await ReceiveJsonAsync(socket, timeout.Token);
+        Assert.AreEqual(0, response.RootElement.GetProperty("retcode").GetInt32());
+        Assert.AreEqual("03", response.RootElement.GetProperty("data").GetProperty("result").GetString());
+        Assert.AreEqual("packet", response.RootElement.GetProperty("echo").GetString());
+    }
+
+    private sealed class PacketEchoFacade : OneBotContextFacadeBase
+    {
+        public override Task<QPacketResponse> SendPacketAsync(QPacketRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new QPacketResponse(request.Payload));
+    }
+
     [TestMethod]
     public async Task HttpApi_EnforcesAuthenticationAndMergesQueryAndJsonParameters()
     {
@@ -626,10 +660,10 @@ public sealed class OneBotTransportIntegrationTests
         return new HttpClient { BaseAddress = new Uri(address.EndsWith('/') ? address : address + "/") };
     }
 
-    private static async Task<JsonDocument> ReceiveJsonAsync(ClientWebSocket socket)
+    private static async Task<JsonDocument> ReceiveJsonAsync(ClientWebSocket socket, CancellationToken cancellationToken = default)
     {
         var buffer = new byte[4096];
-        var result = await socket.ReceiveAsync(buffer, CancellationToken.None);
+        var result = await socket.ReceiveAsync(buffer, cancellationToken);
         Assert.AreEqual(WebSocketMessageType.Text, result.MessageType);
         return JsonDocument.Parse(buffer.AsMemory(0, result.Count));
     }

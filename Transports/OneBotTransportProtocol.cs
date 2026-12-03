@@ -36,7 +36,7 @@ public static class OneBotTransportProtocol
         "sha1=" + Convert.ToHexStringLower(HMACSHA1.HashData(Encoding.UTF8.GetBytes(secret), body));
 
     public static bool IsActionName(string? action) =>
-        !string.IsNullOrWhiteSpace(action) && action.All(character =>
+        action == ".send_packet" || !string.IsNullOrWhiteSpace(action) && action.All(character =>
             char.IsAsciiLetterOrDigit(character) || character is '_' or '-');
 
     public static OneBotActionRequest ParseWebSocketAction(JsonElement root)

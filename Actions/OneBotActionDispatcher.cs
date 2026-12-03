@@ -38,6 +38,7 @@ public sealed class OneBotActionDispatcher : IOneBotActionHandler, IOneBotQuickO
         "batch_delete_group_member", "get_group_shut_list", "send_group_forward_msg", "send_private_forward_msg",
         "send_forward_msg", "forward_friend_single_msg", "forward_group_single_msg", "get_online_clients", "get_event",
         "set_group_reaction", "set_msg_emoji_like", "unset_msg_emoji_like", "fetch_emoji_like",
+        "send_packet", ".send_packet", "send_pb",
     ];
 
     private static readonly string[] FileActions =
@@ -53,7 +54,7 @@ public sealed class OneBotActionDispatcher : IOneBotActionHandler, IOneBotQuickO
     private static readonly string[] UnsupportedExtendedActions =
     [
         "get_recommend_group_face", "get_ai_record", "get_group_ai_record", "send_group_ai_record", "get_ai_characters",
-        "voice_msg_to_text", "send_pb", "set_config", "get_config", "llonebot_debug", "scan_qrcode", "get_rkey",
+        "voice_msg_to_text", "set_config", "get_config", "llonebot_debug", "scan_qrcode", "get_rkey",
         "get_group_album_list",
         "upload_group_album", "get_group_album_media_list", "create_group_album", "delete_group_album",
         "get_robot_uin_range", "set_online_status", "set_input_status", "get_profile_like", "get_profile_like_me",
@@ -182,6 +183,8 @@ public sealed class OneBotActionDispatcher : IOneBotActionHandler, IOneBotQuickO
         cancellationToken.ThrowIfCancellationRequested();
         switch (action)
         {
+            case "send_packet": case ".send_packet": case "send_pb":
+                return await SendPacketAsync(action, p, cancellationToken);
             case "send_private_msg": return await SendAsync(Channel.Direct(Id(p, "user_id").ToString()), Message(p), cancellationToken);
             case "send_group_msg": return await SendAsync(Channel.Group(Id(p, "group_id").ToString()), Message(p), cancellationToken);
             case "send_msg": return await SendAsync(Target(p), Message(p), cancellationToken);
@@ -786,6 +789,42 @@ public sealed class OneBotActionDispatcher : IOneBotActionHandler, IOneBotQuickO
     private sealed record CachedCredential<T>(T Value, DateTimeOffset ExpiresAt, Task<T>? Pending = null);
 
     private static string SafeDomain(string domain) => domain.Length <= 120 ? domain : domain[..120] + "...";
+
+    private async Task<object> SendPacketAsync(string action, IReadOnlyDictionary<string, JsonElement> parameters, CancellationToken cancellationToken)
+    {
+        var cmd = PacketString(parameters, "cmd");
+        var command = PacketString(parameters, "command");
+        if (cmd is not null && command is not null && cmd != command)
+            throw new OneBotParameterException("cmd and command must match");
+        command ??= cmd;
+        if (string.IsNullOrWhiteSpace(command))
+            throw new OneBotParameterException("cmd or command must be a non-empty string");
+
+        var field = action == "send_pb" ? "hex" : "data";
+        var hex = PacketString(parameters, field) ?? throw new OneBotParameterException($"{field} must be a hex string");
+        byte[] payload;
+        try { payload = Convert.FromHexString(hex); }
+        catch (FormatException) { throw new OneBotParameterException($"{field} must be a hex string"); }
+
+        var response = await context.SendPacketAsync(new QPacketRequest(command, payload), cancellationToken).ConfigureAwait(false);
+        if (action != ".send_packet" && response.RetCode != 0)
+            throw new InvalidOperationException($"QQ packet returned error {response.RetCode}.");
+        var result = Convert.ToHexStringLower(response.Payload.Span);
+        return action switch
+        {
+            "send_pb" => new { hex = result },
+            ".send_packet" => new { result, sequence = response.Sequence, retcode = response.RetCode, extra = response.Extra },
+            _ => result,
+        };
+    }
+
+    private static string? PacketString(IReadOnlyDictionary<string, JsonElement> parameters, string field)
+    {
+        if (!parameters.TryGetValue(field, out var value)) return null;
+        if (value.ValueKind != JsonValueKind.String)
+            throw new OneBotParameterException($"{field} must be a string");
+        return value.GetString();
+    }
 
     private static (string Action, bool Async, bool RateLimited) Normalize(string action)
     {

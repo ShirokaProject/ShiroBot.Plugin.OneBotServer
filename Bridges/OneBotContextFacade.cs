@@ -17,6 +17,10 @@ public sealed class OneBotContextFacade(IBotContext context) : IOneBotContextFac
     private IQMessageApi Message => context.GetAdapterExtension<IQMessageApi>() ?? throw Unsupported();
     public string StorageDirectory => Path.Combine(context.PluginDirectory, "storage");
 
+    public Task<QPacketResponse> SendPacketAsync(QPacketRequest request, CancellationToken cancellationToken) =>
+        (context.GetAdapterExtension<IQPacketApi>() ?? throw Unsupported("The active adapter does not provide QQ packet sending."))
+            .SendPacketAsync(request, cancellationToken);
+
     public async Task<string> SendAsync(Channel channel, IReadOnlyList<MessageSegment> message, CancellationToken cancellationToken = default)
     {
         SentMessage sent;

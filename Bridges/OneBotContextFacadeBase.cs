@@ -13,6 +13,7 @@ public abstract class OneBotContextFacadeBase : IOneBotContextFacade
 
     public virtual string StorageDirectory => Path.Combine(Path.GetTempPath(), "ShiroBot.Plugin.OneBotServer", "storage");
 
+    public virtual Task<QPacketResponse> SendPacketAsync(QPacketRequest request, CancellationToken cancellationToken) => Missing<QPacketResponse>();
     public virtual Task<string> SendAsync(Channel channel, IReadOnlyList<MessageSegment> message, CancellationToken cancellationToken = default) => Missing<string>();
     public virtual Task DeleteAsync(string messageId, Channel? channel = null) => Missing();
     public virtual Task<object?> GetAsync(string messageId, Channel? channel = null) => Missing<object?>();

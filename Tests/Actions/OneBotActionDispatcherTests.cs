@@ -19,7 +19,7 @@ public sealed class OneBotActionDispatcherTests
         var dispatcher = new OneBotActionDispatcher(new RecordingFacade());
 
         Assert.HasCount(38, dispatcher.StandardActionNames);
-        Assert.HasCount(128, dispatcher.Actions);
+        Assert.HasCount(130, dispatcher.Actions);
         CollectionAssert.Contains(dispatcher.StandardActionNames.ToArray(), "send_like");
         CollectionAssert.DoesNotContain(dispatcher.StandardActionNames.ToArray(), "set_group_portrait");
         CollectionAssert.Contains(dispatcher.Actions.ToArray(), "set_group_portrait");
@@ -37,7 +37,7 @@ public sealed class OneBotActionDispatcherTests
         string[] actions =
         [
             "get_recommend_group_face", "get_ai_record", "get_group_ai_record", "send_group_ai_record", "get_ai_characters",
-            "voice_msg_to_text", "send_pb", "set_config", "get_config", "llonebot_debug", "scan_qrcode", "get_rkey",
+            "voice_msg_to_text", "set_config", "get_config", "llonebot_debug", "scan_qrcode", "get_rkey",
             "get_group_album_list",
             "upload_group_album", "get_group_album_media_list", "create_group_album", "delete_group_album",
             "get_robot_uin_range", "set_online_status", "set_input_status", "get_profile_like", "get_profile_like_me",
@@ -50,6 +50,66 @@ public sealed class OneBotActionDispatcherTests
         {
             CollectionAssert.Contains(dispatcher.Actions.ToArray(), action);
             Assert.AreEqual(1404, (await dispatcher.DispatchAsync(Request(action, "{}"))).RetCode, action);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("send_packet", """{"cmd":"Test.Packet","command":"Test.Packet","data":"00fF"}""", null)]
+    [DataRow(".send_packet", """{"command":"Test.Packet","data":"00fF"}""", "result")]
+    [DataRow("send_pb", """{"cmd":"Test.Packet","hex":"00fF"}""", "hex")]
+    public async Task PacketActions_UseSharedBinaryModelAndReturnCompatibleData(string action, string parameters, string? responseField)
+    {
+        var facade = new PacketFacade();
+        var dispatcher = new OneBotActionDispatcher(facade);
+        using var cancellation = new CancellationTokenSource();
+
+        var response = await dispatcher.DispatchAsync(Request(action, parameters), cancellation.Token);
+
+        Assert.AreEqual(0, response.RetCode);
+        Assert.IsNotNull(facade.Request);
+        Assert.AreEqual("Test.Packet", facade.Request.Command);
+        CollectionAssert.AreEqual(new byte[] { 0, 255 }, facade.Request.Payload.ToArray());
+        Assert.AreEqual(cancellation.Token, facade.CancellationToken);
+        var data = JsonSerializer.SerializeToElement(response.Data);
+        Assert.AreEqual("01fe", (responseField is null ? data : data.GetProperty(responseField)).GetString());
+        if (action == ".send_packet")
+        {
+            Assert.AreEqual(17, data.GetProperty("sequence").GetInt32());
+            Assert.AreEqual(0, data.GetProperty("retcode").GetInt32());
+        }
+    }
+
+    [TestMethod]
+    [DataRow("send_packet", """{"cmd":"Test.Packet","data":"0"}""")]
+    [DataRow(".send_packet", """{"cmd":"Test.Packet","command":"Other.Packet","data":""}""")]
+    [DataRow("send_pb", """{"cmd":"Test.Packet","hex":123}""")]
+    public async Task PacketActions_RejectMalformedParametersBeforeSending(string action, string parameters)
+    {
+        var facade = new PacketFacade();
+        var dispatcher = new OneBotActionDispatcher(facade);
+
+        Assert.AreEqual(1400, (await dispatcher.DispatchAsync(Request(action, parameters))).RetCode);
+        Assert.IsNull(facade.Request);
+    }
+
+    [TestMethod]
+    public async Task PacketAction_UnsupportedAdapter_Returns1404()
+    {
+        var request = Request("send_pb", """{"cmd":"Test.Packet","hex":""}""");
+        var unsupported = new OneBotActionDispatcher(new RecordingFacade());
+        Assert.AreEqual(1404, (await unsupported.DispatchAsync(request)).RetCode);
+    }
+
+    private sealed class PacketFacade : OneBotContextFacadeBase
+    {
+        public QPacketRequest? Request { get; private set; }
+        public CancellationToken CancellationToken { get; private set; }
+
+        public override Task<QPacketResponse> SendPacketAsync(QPacketRequest request, CancellationToken cancellationToken)
+        {
+            Request = request;
+            CancellationToken = cancellationToken;
+            return Task.FromResult(new QPacketResponse(new byte[] { 1, 254 }) { Sequence = 17 });
         }
     }
 

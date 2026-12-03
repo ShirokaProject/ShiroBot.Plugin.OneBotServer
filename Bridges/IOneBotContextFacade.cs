@@ -9,6 +9,8 @@ namespace ShiroBot.Plugin.OneBotServer.Bridges;
 public interface IOneBotContextFacade
 {
     string StorageDirectory { get; }
+    Task<QPacketResponse> SendPacketAsync(QPacketRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The active adapter does not provide QQ packet sending.");
     Task<string> SendAsync(Channel channel, IReadOnlyList<MessageSegment> message, CancellationToken cancellationToken = default);
     Task DeleteAsync(string messageId, Channel? channel = null);
     Task<object?> GetAsync(string messageId, Channel? channel = null);
