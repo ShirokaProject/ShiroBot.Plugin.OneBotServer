@@ -81,6 +81,7 @@ public sealed class OneBotEventMapperTests
             Assert.AreEqual(1_700_000_001L, mapped.Time);
             Assert.AreEqual(10001L, mapped.SelfId);
             Assert.AreEqual("message_sent", mapped.PostType);
+            Assert.AreEqual(20002L, mapped.Data["target_id"]);
             Assert.AreEqual(1, mapped.Data["message_id"]);
             Assert.IsTrue(registry.TryResolve(1, out var reference));
             Assert.AreEqual(new OneBotMessageReference(MessageScene.Friend, 20002, 30003), reference);
@@ -91,6 +92,26 @@ public sealed class OneBotEventMapperTests
         {
             if (Directory.Exists(Path.GetDirectoryName(path))) Directory.Delete(Path.GetDirectoryName(path)!, true);
         }
+    }
+
+    [TestMethod]
+    public void Map_OmitsRawMessageWhenIncludeRawMessageIsDisabled()
+    {
+        var message = new MessageEvent
+        {
+            Platform = "qq",
+            SelfId = "10001",
+            MessageId = "12",
+            Channel = Channel.Group("34"),
+            Sender = new User("56") { Name = "user" },
+            Segments = [new TextSegment("hello")]
+        };
+
+        var withoutRaw = OneBotEventMapper.Map(message, new OneBotEventFormatConfig { IncludeRawMessage = false });
+        Assert.IsFalse(withoutRaw.Data.ContainsKey("raw_message"));
+
+        var withRaw = OneBotEventMapper.Map(message, new OneBotEventFormatConfig { IncludeRawMessage = true });
+        Assert.AreEqual("hello", withRaw.Data["raw_message"]);
     }
 
     [TestMethod]

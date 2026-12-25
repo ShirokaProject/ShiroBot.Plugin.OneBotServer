@@ -67,6 +67,7 @@ plugins/
 
 ```toml
 enabled = true
+report_self_message = false
 host = "127.0.0.1"
 port = 5700
 
@@ -122,7 +123,7 @@ include_raw_payload = false
 timezone = "UTC"
 
 [storage]
-message_id_registry_path = "data/message-ids.json"
+message_id_registry_path = "data/message-ids.sqlite3"
 registry_max_entries = 100000
 
 # 可选。用于签名好友请求和群请求 flag。
@@ -401,9 +402,7 @@ QQ 原生消息通常由会话类型、会话 ID 和消息序列号共同定位�
 OneBot message_id <-> scene + peer_id + message_seq
 ```
 
-每个适配器实例使用一个 SQLite 数据库。默认位置为 `data/instances/<实例 ID 的哈希>/message-ids.sqlite3`。配置路径以 `.json` 结尾时会替换扩展名，其他路径会追加 `.sqlite3`。映射保存到 SQLite 后，重启仍可用相同的 ID 查消息、撤回、回复、Reaction 和设置精华消息。
-
-首次打开数据库时，会将该实例旧 JSON 的映射导入当前登录账号，保留已有 ID 和分配游标。旧 JSON 会保留在原路径。更早的全局 JSON 只用于确定初始游标。账号隔离以 OneBot 运行时启动时解析的登录账号为准。
+每个适配器实例使用一个 SQLite 数据库。默认配置为 `data/message-ids.sqlite3`，实际按实例隔离存放在 `data/instances/<实例 ID 的哈希>/message-ids.sqlite3`（兼容旧配置中的 `.json` 路径，会自动映射到同目录 `.sqlite3`）。映射保存到 SQLite 后，重启仍可用相同的 ID 查消息、撤回、回复、Reaction 和设置精华消息。账号隔离以 OneBot 运行时启动时解析的登录账号为准。
 
 每实例超过 `registry_max_entries` 后，最早登记的映射会被淘汰。使用已淘汰的 ID，或在其他账号的运行时使用此 ID 时，会返回“unknown or expired”错误。
 

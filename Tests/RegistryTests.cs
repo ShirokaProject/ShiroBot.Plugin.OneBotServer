@@ -122,4 +122,29 @@ public sealed class RegistryTests
         }
         finally { directory.Delete(recursive: true); }
     }
+
+    [TestMethod]
+    public async Task MessageIdRegistry_SqlitePathDoesNotDuplicateExtensionOrParseAsLegacyJson()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "message-ids.sqlite3");
+            Assert.AreEqual(Path.GetFullPath(path), MessageIdRegistry.GetDatabasePath(path));
+
+            using (var registry = await MessageIdRegistry.OpenAsync(path, 10, accountId: 10001))
+            {
+                var id = await registry.RegisterAsync(new(MessageScene.Group, 77, 88));
+                Assert.AreEqual(1, id);
+            }
+
+            Assert.IsTrue(File.Exists(path));
+            Assert.IsFalse(File.Exists(path + ".sqlite3"));
+
+            using var reopened = await MessageIdRegistry.OpenAsync(path, 10, accountId: 10001);
+            Assert.IsTrue(reopened.TryResolve(1, out var reference));
+            Assert.AreEqual(new OneBotMessageReference(MessageScene.Group, 77, 88), reference);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
 }

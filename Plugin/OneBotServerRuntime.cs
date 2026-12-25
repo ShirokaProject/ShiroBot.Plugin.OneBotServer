@@ -27,6 +27,7 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
     private readonly List<Task> _reverseWebSocketTasks = [];
     private Task? _heartbeatTask;
     private long _selfId;
+    private bool _reportSelfMessage;
 
     public async Task StartAsync(OneBotServerConfig config, CancellationToken cancellationToken)
     {
@@ -44,6 +45,7 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
         {
             var selfId = await ResolveSelfIdAsync(config).ConfigureAwait(false);
             if (!long.TryParse(selfId, out _selfId)) throw new InvalidOperationException("The active QQ adapter returned a non-numeric self ID.");
+            _reportSelfMessage = config.ReportSelfMessage;
             var registryPath = Path.IsPathRooted(config.Storage.MessageIdRegistryPath)
                 ? config.Storage.MessageIdRegistryPath
                 : Path.Combine(pluginDirectory, config.Storage.MessageIdRegistryPath);
@@ -100,6 +102,8 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
     {
         var state = _state ?? throw new InvalidOperationException("The OneBot runtime is not started.");
         var eventWithSelfId = source.SelfId is null ? source with { SelfId = _selfId.ToString(CultureInfo.InvariantCulture) } : source;
+        if (!_reportSelfMessage && eventWithSelfId is MessageEvent incomingMessage && OneBotEventMapper.IsSelfSender(incomingMessage))
+            return;
         var mapped = await OneBotEventMapper.MapAsync(eventWithSelfId, format, state.Messages, cancellationToken).ConfigureAwait(false);
         mapped = await EnrichGroupFileUrlsAsync(source, mapped, cancellationToken).ConfigureAwait(false);
         var evt = await PrepareEventAsync(source, mapped, state, cancellationToken).ConfigureAwait(false);
@@ -145,6 +149,7 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
         try { state?.Dispose(); }
         catch (Exception exception) { (errors ??= []).Add(exception); }
         _selfId = 0;
+        _reportSelfMessage = false;
         foreach (var client in _httpClients)
         {
             try { client.Dispose(); }

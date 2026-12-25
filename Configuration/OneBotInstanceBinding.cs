@@ -83,7 +83,7 @@ public static class OneBotInstanceBinding
         var fullPath = Path.GetFullPath(configuredPath, pluginDirectory);
         var directory = Path.GetDirectoryName(fullPath) ?? pluginDirectory;
         var fileName = Path.GetFileName(fullPath);
-        if (string.IsNullOrWhiteSpace(fileName)) fileName = "message-ids.json";
+        if (string.IsNullOrWhiteSpace(fileName)) fileName = "message-ids.sqlite3";
         return Path.Combine(directory, "instances", SafeInstanceName(instanceId), fileName);
     }
 

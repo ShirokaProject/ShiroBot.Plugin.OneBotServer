@@ -73,9 +73,16 @@ public static class OneBotEventMapper
             ["message_id"] = ProtocolId(message.MessageId),
             ["user_id"] = ProtocolId(message.Sender.Id),
             ["message"] = format.UseArrayMessage ? segments : CqCode.Serialize(segments),
-            ["sender"] = new Dictionary<string, object?> { ["user_id"] = ProtocolId(message.Sender.Id), ["nickname"] = message.Sender.Name },
-            ["raw_message"] = format.IncludeRawMessage ? CqCode.Serialize(segments) : null
+            ["sender"] = new Dictionary<string, object?> { ["user_id"] = ProtocolId(message.Sender.Id), ["nickname"] = message.Sender.Name }
         };
+        if (format.IncludeRawMessage)
+        {
+            data["raw_message"] = CqCode.Serialize(segments);
+        }
+        if (IsSelfSender(message))
+        {
+            data["target_id"] = ProtocolId(message.Channel.Id);
+        }
 
         if (message.IsDirect)
         {
@@ -300,9 +307,9 @@ public static class OneBotEventMapper
 
     private static IEnumerable<string> Optional(string? value) => value is null ? [] : [value];
 
-    private static bool IsSelfSender(MessageEvent message) =>
-        long.TryParse(message.Sender.Id, out var senderId) &&
-        long.TryParse(message.SelfId, out var selfId) &&
+    internal static bool IsSelfSender(MessageEvent message) =>
+        long.TryParse(message.Sender.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var senderId) &&
+        long.TryParse(message.SelfId, NumberStyles.None, CultureInfo.InvariantCulture, out var selfId) &&
         senderId == selfId;
 
     private static OneBotMessageReference? Reference(Channel channel, string sequence) =>

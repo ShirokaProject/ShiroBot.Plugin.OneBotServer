@@ -60,9 +60,17 @@ public sealed class MessageIdRegistry : IDisposable
             const string readVersion = "PRAGMA user_version";
             if (database.Scalar(readVersion) == 0)
             {
-                legacy = await ReadLegacyAsync(path, cancellationToken).ConfigureAwait(false);
+                var legacyPath = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                    ? path
+                    : Path.ChangeExtension(databasePath, ".json");
+                var sharedLegacyJsonPath = string.IsNullOrWhiteSpace(sharedLegacyPath)
+                    ? null
+                    : sharedLegacyPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                        ? sharedLegacyPath
+                        : Path.ChangeExtension(sharedLegacyPath, ".json");
+                legacy = await ReadLegacyAsync(legacyPath, cancellationToken).ConfigureAwait(false);
                 if (legacy is null)
-                    legacyNextId = await ReadLegacyNextIdAsync(sharedLegacyPath, cancellationToken).ConfigureAwait(false);
+                    legacyNextId = await ReadLegacyNextIdAsync(sharedLegacyJsonPath, cancellationToken).ConfigureAwait(false);
             }
             cancellationToken.ThrowIfCancellationRequested();
             database.Execute("BEGIN IMMEDIATE");
@@ -113,6 +121,10 @@ public sealed class MessageIdRegistry : IDisposable
     internal static string GetDatabasePath(string path)
     {
         path = Path.GetFullPath(path);
+        if (path.EndsWith(".sqlite3", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".db", StringComparison.OrdinalIgnoreCase))
+            return path;
         return path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
             ? Path.ChangeExtension(path, ".sqlite3")
             : path + ".sqlite3";
@@ -213,7 +225,9 @@ public sealed class MessageIdRegistry : IDisposable
 
     private static async Task<PersistedRegistry?> ReadLegacyAsync(string? path, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        if (string.IsNullOrWhiteSpace(path) ||
+            !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(path)) return null;
         PersistedRegistry? persisted;
         try
         {

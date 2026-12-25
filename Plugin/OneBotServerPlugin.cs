@@ -12,7 +12,7 @@ namespace ShiroBot.Plugin.OneBotServer.Plugin;
 [BotPlugin(
     "OneBotServer",
     Name = "OneBot Server",
-    Version = "0.2.12",
+    Version = "0.2.13",
     Author = "ShirokaProject",
     Category = PluginCategory.Utility,
     Description = "Exposes ShiroBot QQ events and actions through the OneBot v11 protocol.",
@@ -32,7 +32,7 @@ public sealed class OneBotServerPlugin : PluginBase<OneBotServerConfig>
     protected override async Task LoadAsync()
     {
         RemoveObsoleteRelayLimits(Context.Config.ConfigPath);
-        _config = Settings;
+        _config = MigrateLegacyStoragePath(Settings);
         Context.Config.Save(_config);
         _configurationFingerprint = Fingerprint(_config);
         _service = new OneBotServerService(new OneBotMultiInstanceRuntime(Context, Context.PluginDirectory), _config);
@@ -62,18 +62,36 @@ public sealed class OneBotServerPlugin : PluginBase<OneBotServerConfig>
         {
             cancellationToken.ThrowIfCancellationRequested();
             _unloading.Token.ThrowIfCancellationRequested();
-            var fingerprint = Fingerprint(current);
-            if (string.Equals(fingerprint, _configurationFingerprint, StringComparison.Ordinal)) return;
+            var migrated = MigrateLegacyStoragePath(current);
+            var migratedChanged = !ReferenceEquals(migrated, current);
+            var fingerprint = Fingerprint(migrated);
+            if (string.Equals(fingerprint, _configurationFingerprint, StringComparison.Ordinal))
+            {
+                if (migratedChanged) Context.Config.Save(migrated);
+                return;
+            }
             if (_service is null) throw new InvalidOperationException("OneBot service is not running.");
-            await _service.ReconfigureAsync(current).ConfigureAwait(false);
-            _config = current;
+            await _service.ReconfigureAsync(migrated).ConfigureAwait(false);
+            _config = migrated;
             _configurationFingerprint = fingerprint;
-            BotLog.Info($"OneBot Server configuration reloaded for {current.Instances.Count} configured instance(s).");
+            if (migratedChanged) Context.Config.Save(migrated);
+            BotLog.Info($"OneBot Server configuration reloaded for {migrated.Instances.Count} configured instance(s).");
         }
         finally { _configurationGate.Release(); }
     }
 
     private static string Fingerprint(OneBotServerConfig config) => JsonSerializer.Serialize(config);
+
+    internal static OneBotServerConfig MigrateLegacyStoragePath(OneBotServerConfig config)
+    {
+        var path = config.Storage.MessageIdRegistryPath;
+        if (string.IsNullOrWhiteSpace(path) || !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            return config;
+
+        var migratedPath = Path.ChangeExtension(path, ".sqlite3");
+        BotLog.Info($"OneBot Server migrated storage.message_id_registry_path from '{path}' to '{migratedPath}'.");
+        return config with { Storage = config.Storage with { MessageIdRegistryPath = migratedPath } };
+    }
 
     private static void RemoveObsoleteRelayLimits(string configPath)
     {

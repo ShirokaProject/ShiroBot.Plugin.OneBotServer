@@ -1,9 +1,15 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text.Json;
 using ShiroBot.Plugin.OneBotServer.Bridges;
 using ShiroBot.Plugin.OneBotServer.Configuration;
 using ShiroBot.Plugin.OneBotServer.Events;
 using ShiroBot.Plugin.OneBotServer.Plugin;
 using ShiroBot.Plugin.OneBotServer.Protocol;
 using ShiroBot.Model.QQ;
+using ShiroBot.SDK.Config;
 using ShiroBot.SDK.Models;
 
 namespace ShiroBot.Plugin.OneBotServer.Tests.Plugin;
@@ -46,7 +52,7 @@ public sealed class OneBotRuntimeAndServiceTests
         await runtime.StopAsync(CancellationToken.None);
 
         using (var registry = await Infrastructure.MessageIdRegistry.OpenAsync(
-            Path.Combine(directory, "data", "message-ids.json"), 10, accountId: 10001))
+            Path.Combine(directory, "data", "message-ids.sqlite3"), 10, accountId: 10001))
         {
             Assert.AreEqual(1, facade.SelfIdCalls);
             Assert.IsTrue(registry.TryGet(new(Infrastructure.MessageScene.Group, 77, 88), out var messageId));
@@ -182,6 +188,144 @@ public sealed class OneBotRuntimeAndServiceTests
     }
 
     [TestMethod]
+    public void Configuration_DefaultsUseArrayMessageAndSqliteRegistryPath()
+    {
+        var config = new OneBotServerConfig();
+        Assert.IsTrue(config.EventFormat.UseArrayMessage);
+        Assert.IsTrue(config.EventFormat.IncludeRawMessage);
+        Assert.AreEqual("data/message-ids.sqlite3", config.Storage.MessageIdRegistryPath);
+
+        var property = typeof(OneBotStorageConfig).GetProperty(nameof(OneBotStorageConfig.MessageIdRegistryPath));
+        Assert.IsNotNull(property);
+        var attribute = property.GetCustomAttribute<ConfigFieldAttribute>();
+        Assert.IsNotNull(attribute);
+        Assert.IsFalse(attribute.Description.Contains("JSON", StringComparison.OrdinalIgnoreCase));
+
+        var legacy = new OneBotServerConfig { Storage = new() { MessageIdRegistryPath = "data/message-ids.json" } };
+        var migrated = OneBotServerPlugin.MigrateLegacyStoragePath(legacy);
+        Assert.AreEqual("data/message-ids.sqlite3", migrated.Storage.MessageIdRegistryPath);
+        Assert.AreSame(migrated, OneBotServerPlugin.MigrateLegacyStoragePath(migrated));
+    }
+
+    [TestMethod]
+    public void Configuration_ReportSelfMessageDefaultsToFalseInGeneralGroup()
+    {
+        Assert.IsFalse(new OneBotServerConfig().ReportSelfMessage);
+        var property = typeof(OneBotServerConfig).GetProperty(nameof(OneBotServerConfig.ReportSelfMessage));
+        Assert.IsNotNull(property);
+        var attribute = property.GetCustomAttribute<ConfigFieldAttribute>();
+        Assert.IsNotNull(attribute);
+        Assert.AreEqual("上报自身消息", attribute.Label);
+        Assert.IsNull(attribute.Group);
+        Assert.IsNull(attribute.GroupLabel);
+
+        var bindings = OneBotInstanceBinding.Resolve(
+            new OneBotServerConfig { InstanceId = "main", ReportSelfMessage = true },
+            [new ShiroBot.SDK.Plugin.AdapterInstanceInfo("main", "Main", "lagrange", "Lagrange", "1", "qq", "lagrange-v2")],
+            Path.GetTempPath());
+        Assert.IsTrue(bindings.Single().Config.ReportSelfMessage);
+    }
+
+    [TestMethod]
+    public async Task Runtime_ReportSelfMessageSwitchControlsSelfMessagePublishing()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var port = GetFreePort();
+        var runtime = new OneBotServerRuntime(new RuntimeFacade(), directory);
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+        try
+        {
+            var disabledSelfConfig = DisabledConfig() with
+            {
+                Host = "127.0.0.1",
+                Port = port,
+                ReportSelfMessage = false,
+                Http = new() { Enabled = true, Path = "/" },
+            };
+            await runtime.StartAsync(disabledSelfConfig, CancellationToken.None);
+            _ = await http.GetFromJsonAsync<JsonElement>("get_event?key=test1");
+
+            await runtime.PublishAsync(new MessageEvent
+            {
+                Platform = "qq",
+                SelfId = null,
+                MessageId = "101",
+                Channel = Channel.Direct("20002"),
+                Sender = new User("10001") { Name = "bot" },
+                Segments = [new TextSegment("self hidden")],
+            }, disabledSelfConfig.EventFormat, CancellationToken.None);
+            await runtime.PublishAsync(new MessageEvent
+            {
+                Platform = "qq",
+                SelfId = "10001",
+                MessageId = "102",
+                Channel = Channel.Group("30003"),
+                Sender = new User("20002") { Name = "member" },
+                Segments = [new TextSegment("other visible")],
+            }, disabledSelfConfig.EventFormat, CancellationToken.None);
+
+            var eventsWhenDisabled = await http.GetFromJsonAsync<JsonElement>("get_event?key=test1");
+            var disabledData = eventsWhenDisabled.GetProperty("data");
+            Assert.AreEqual(1, disabledData.GetArrayLength());
+            Assert.AreEqual("message", disabledData[0].GetProperty("post_type").GetString());
+            Assert.AreEqual(20002L, disabledData[0].GetProperty("user_id").GetInt64());
+
+            await runtime.StopAsync(CancellationToken.None);
+
+            var enabledSelfConfig = disabledSelfConfig with { ReportSelfMessage = true };
+            await runtime.StartAsync(enabledSelfConfig, CancellationToken.None);
+            _ = await http.GetFromJsonAsync<JsonElement>("get_event?key=test2");
+
+            await runtime.PublishAsync(new MessageEvent
+            {
+                Platform = "qq",
+                SelfId = null,
+                MessageId = "103",
+                Channel = Channel.Direct("20002"),
+                Sender = new User("10001") { Name = "bot" },
+                Segments = [new TextSegment("self private")],
+            }, enabledSelfConfig.EventFormat, CancellationToken.None);
+            await runtime.PublishAsync(new MessageEvent
+            {
+                Platform = "qq",
+                SelfId = "10001",
+                MessageId = "104",
+                Channel = Channel.Group("30003"),
+                Sender = new User("10001") { Name = "bot" },
+                Segments = [new TextSegment("self group")],
+            }, enabledSelfConfig.EventFormat, CancellationToken.None);
+
+            var eventsWhenEnabled = await http.GetFromJsonAsync<JsonElement>("get_event?key=test2");
+            var enabledData = eventsWhenEnabled.GetProperty("data");
+            Assert.AreEqual(2, enabledData.GetArrayLength());
+            Assert.AreEqual("message_sent", enabledData[0].GetProperty("post_type").GetString());
+            Assert.AreEqual("private", enabledData[0].GetProperty("message_type").GetString());
+            Assert.AreEqual(10001L, enabledData[0].GetProperty("user_id").GetInt64());
+            Assert.AreEqual(20002L, enabledData[0].GetProperty("target_id").GetInt64());
+
+            Assert.AreEqual("message_sent", enabledData[1].GetProperty("post_type").GetString());
+            Assert.AreEqual("group", enabledData[1].GetProperty("message_type").GetString());
+            Assert.AreEqual(30003L, enabledData[1].GetProperty("group_id").GetInt64());
+            Assert.AreEqual(30003L, enabledData[1].GetProperty("target_id").GetInt64());
+            Assert.AreEqual(10001L, enabledData[1].GetProperty("user_id").GetInt64());
+
+            await runtime.StopAsync(CancellationToken.None);
+        }
+        finally
+        {
+            await runtime.DisposeAsync();
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static int GetFreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    [TestMethod]
     public async Task Service_ReconfigureIsSerializedAndDisposePreventsRestart()
     {
         var runtime = new RecordingRuntime();
@@ -226,7 +370,7 @@ public sealed class OneBotRuntimeAndServiceTests
         SelfId = "42",
         Http = new() { Enabled = false },
         ForwardWebSocket = new() { Enabled = false },
-        Storage = new() { MessageIdRegistryPath = "data/message-ids.json", RegistryMaxEntries = 10 },
+        Storage = new() { MessageIdRegistryPath = "data/message-ids.sqlite3", RegistryMaxEntries = 10 },
     };
 
     private sealed class RuntimeFacade : OneBotContextFacadeBase

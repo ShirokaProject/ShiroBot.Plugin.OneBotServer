@@ -9,6 +9,8 @@ public sealed record OneBotServerConfig
     internal string? LegacyMessageIdRegistryPath { get; init; }
     [ConfigField("启用 OneBot v11 端点及事件转发。", Label = "启用 OneBot 服务")]
     public bool Enabled { get; init; } = true;
+    [ConfigField("开启后上报机器人自身发送的消息事件（post_type 为 message_sent）。", Label = "上报自身消息")]
+    public bool ReportSelfMessage { get; init; }
     [ConfigField("默认监听地址，多实例端点可单独覆盖。", Label = "监听主机")]
     public string Host { get; init; } = "127.0.0.1";
     [ConfigField("默认 HTTP / 正向 WebSocket 端口，多实例端点可单独覆盖。", Label = "监听端口")]
@@ -109,8 +111,8 @@ public sealed record OneBotHeartbeatConfig
 public sealed record OneBotEventFormatConfig
 {
     [ConfigField("开启后 message 使用消息段数组，否则使用 CQ 码字符串。", Label = "数组消息格式")]
-    public bool UseArrayMessage { get; init; }
-    [ConfigField("在事件中附加 raw_message 字段。", Label = "包含原始消息文本")]
+    public bool UseArrayMessage { get; init; } = true;
+    [ConfigField("在事件中附加 raw_message 字段；部分 OneBot 客户端（如 TRSS-Yunzai）依赖此字段显示消息日志，建议保持开启。", Label = "包含原始消息文本")]
     public bool IncludeRawMessage { get; init; } = true;
     [ConfigField("在事件中附加适配器原始数据。", Label = "包含平台原始数据")]
     public bool IncludeRawPayload { get; init; }
@@ -120,8 +122,8 @@ public sealed record OneBotEventFormatConfig
 
 public sealed record OneBotStorageConfig
 {
-    [ConfigField("消息 ID 映射的存储路径，相对路径基于插件目录。SQLite 数据库存放在同目录，首次启动时导入旧 JSON。", Label = "消息 ID 映射文件")]
-    public string MessageIdRegistryPath { get; init; } = "data/message-ids.json";
+    [ConfigField("消息 ID 映射 SQLite 数据库的存储路径，相对路径基于插件目录。", Label = "消息 ID 映射数据库")]
+    public string MessageIdRegistryPath { get; init; } = "data/message-ids.sqlite3";
     [ConfigField("最多保留的消息 ID 映射数量。", Label = "映射条目上限")]
     public int RegistryMaxEntries { get; init; } = 100_000;
     [ConfigField("好友和入群申请 flag 的签名密钥；留空时基于访问令牌派生。", Label = "审批标识签名密钥", Type = "password")]
