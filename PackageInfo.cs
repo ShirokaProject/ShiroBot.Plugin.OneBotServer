@@ -1,4 +1,4 @@
 using ShiroBot.SDK.Core;
 
-[assembly: ShiroBotPackage("shirobot.plugin.onebot-server", ShiroBotPackageKind.Plugin, "0.2.14")]
+[assembly: ShiroBotPackage("shirobot.plugin.onebot-server", ShiroBotPackageKind.Plugin, "0.2.15")]
 [assembly: RequiresShiroBotPackage("shirobot.model.qq", MinimumVersion = "1.0.6")]

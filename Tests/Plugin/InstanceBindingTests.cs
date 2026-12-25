@@ -194,7 +194,17 @@ public sealed class InstanceBindingTests
         var messageHandler = (FakeMessageContext)(object)messages;
         messageHandler.QueriedMessage = new MessageEvent
         {
-            Platform = "qq", InstanceId = "first", MessageId = "889", Channel = Channel.Group("77"),
+            Platform = "qq", InstanceId = "first", SelfId = "10001", MessageId = "889", Channel = Channel.Group("77") with { Name = "test-group" },
+            Raw = new QGroupMessage
+            {
+                PeerId = "77", MessageId = "889", SenderId = "66",
+                Group = new QGroup { GroupId = "77", GroupName = "test-group" },
+                GroupMember = new QGroupMember
+                {
+                    GroupId = "77", UserId = "66", Nickname = "sender", Card = "card", Title = "title",
+                    Level = 5, Role = QGroupRole.Admin
+                }
+            },
             Sender = new User("66") { Name = "sender" },
             Segments = [new MarkdownSegment("**hello**"), new CardSegment { Title = "Card", Fields = [new("Field", "Value")] }, new QuoteSegment("88")]
         };
@@ -210,6 +220,20 @@ public sealed class InstanceBindingTests
         var queried = JsonSerializer.SerializeToElement(await facade.GetAsync("889", Channel.Group("77")));
         Assert.AreEqual(JsonValueKind.Number, queried.GetProperty("sender").GetProperty("user_id").ValueKind);
         Assert.AreEqual(JsonValueKind.Number, queried.GetProperty("group_id").ValueKind);
+        Assert.AreEqual(10001L, queried.GetProperty("self_id").GetInt64());
+        Assert.AreEqual(66L, queried.GetProperty("user_id").GetInt64());
+        Assert.AreEqual("889", queried.GetProperty("message_seq").GetString());
+        Assert.AreEqual("889", queried.GetProperty("real_id").GetString());
+        Assert.AreEqual(14, queried.GetProperty("font").GetInt32());
+        Assert.AreEqual("array", queried.GetProperty("message_format").GetString());
+        Assert.AreEqual("normal", queried.GetProperty("status").GetString());
+        Assert.AreEqual("normal", queried.GetProperty("sub_type").GetString());
+        Assert.AreEqual("message", queried.GetProperty("post_type").GetString());
+        Assert.AreEqual("test-group", queried.GetProperty("group_name").GetString());
+        Assert.AreEqual("card", queried.GetProperty("sender").GetProperty("card").GetString());
+        Assert.AreEqual("admin", queried.GetProperty("sender").GetProperty("role").GetString());
+        Assert.AreEqual("5", queried.GetProperty("sender").GetProperty("level").GetString());
+        Assert.AreEqual("title", queried.GetProperty("sender").GetProperty("title").GetString());
         Assert.AreEqual("markdown", queried.GetProperty("message")[0].GetProperty("type").GetString());
         Assert.AreEqual("**hello**", queried.GetProperty("message")[0].GetProperty("data").GetProperty("content").GetString());
         Assert.AreEqual("text", queried.GetProperty("message")[1].GetProperty("type").GetString());

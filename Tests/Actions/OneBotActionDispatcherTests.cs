@@ -531,6 +531,51 @@ public sealed class OneBotActionDispatcherTests
     }
 
     [TestMethod]
+    public async Task GetMessageAndHistory_KeepNativeSequenceAsRealIdAndMessageSeq()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        const long nativeSequence = 9_000_000;
+        const long historySequence = 9_000_001;
+        var facade = new RecordingFacade
+        {
+            GetResult = new { message_id = nativeSequence, message_seq = nativeSequence, real_id = nativeSequence },
+            HistoryResult = new
+            {
+                messages = new[]
+                {
+                    new { message_id = historySequence, message_seq = historySequence, real_id = historySequence },
+                },
+            },
+        };
+        try
+        {
+            using var state = await CreateStateAsync(directory);
+            var dispatcher = new OneBotActionDispatcher(facade, state);
+            var messageId = await state.Messages.RegisterAsync(new OneBotMessageReference(MessageScene.Group, 569448734, nativeSequence));
+
+            var got = await dispatcher.DispatchAsync(Request("get_msg", $$"""{"message_id":{{messageId}}}"""));
+            Assert.AreEqual(0, got.RetCode);
+            var gotData = JsonSerializer.SerializeToElement(got.Data);
+            Assert.AreEqual(messageId, gotData.GetProperty("message_id").GetInt64());
+            Assert.AreEqual(nativeSequence, gotData.GetProperty("message_seq").GetInt64());
+            Assert.AreEqual(nativeSequence, gotData.GetProperty("real_id").GetInt64());
+            Assert.AreEqual(nativeSequence.ToString(), facade.QueriedMessageId);
+            Assert.AreEqual(Channel.Group("569448734"), facade.GetChannel);
+
+            var history = await dispatcher.DispatchAsync(Request("get_group_msg_history", """{"group_id":569448734,"count":1}"""));
+            Assert.AreEqual(0, history.RetCode);
+            var item = JsonSerializer.SerializeToElement(history.Data).GetProperty("messages")[0];
+            Assert.AreNotEqual(historySequence, item.GetProperty("message_id").GetInt64());
+            Assert.AreEqual(historySequence, item.GetProperty("message_seq").GetInt64());
+            Assert.AreEqual(historySequence, item.GetProperty("real_id").GetInt64());
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task UnsupportedConversionsRestartAndTemporarySpecialTitle_Return1404()
     {
         var dispatcher = new OneBotActionDispatcher(new RecordingFacade());
@@ -668,6 +713,9 @@ public sealed class OneBotActionDispatcherTests
         public (long, string) Persist { get; private set; }
         public Channel? DeleteChannel { get; private set; }
         public Channel? GetChannel { get; private set; }
+        public string? QueriedMessageId { get; private set; }
+        public object? GetResult { get; init; }
+        public object? HistoryResult { get; init; }
         public string? DeletedMessageId { get; private set; }
         public (long, string, string, bool) PrivateFile { get; private set; }
         public (long GroupId, string FileId) GroupFile { get; private set; }
@@ -690,7 +738,9 @@ public sealed class OneBotActionDispatcherTests
         }
 
         public override Task DeleteAsync(string messageId, Channel? channel = null) { DeletedMessageId = messageId; DeleteChannel = channel; return Task.CompletedTask; }
-        public override Task<object?> GetAsync(string messageId, Channel? channel = null) { GetChannel = channel; return Task.FromResult<object?>(new { }); }
+        public override Task<object?> GetAsync(string messageId, Channel? channel = null) { GetChannel = channel; QueriedMessageId = messageId; return Task.FromResult<object?>(GetResult ?? new { }); }
+        public override Task<object?> GetHistoryAsync(Channel channel, string? beforeMessageId, int limit) =>
+            Task.FromResult<object?>(HistoryResult ?? new { messages = Array.Empty<object>() });
         public override Task<object?> GetLoginInfoAsync()
         {
             LoginCalls++;

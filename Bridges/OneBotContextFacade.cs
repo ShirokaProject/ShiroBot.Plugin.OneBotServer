@@ -399,19 +399,63 @@ public sealed class OneBotContextFacade(IBotContext context) : IOneBotContextFac
     private static object MessageInfo(MessageEvent message)
     {
         var segments = MessageSegments.FromGeneric(message.Segments, message.Platform).Select(ToWireSegment).ToArray();
+        var isDirect = message.IsDirect;
+        var senderId = WireId(message.Sender.Id, "sender.user_id");
+        var groupMessage = message.Raw as QGroupMessage;
+        var member = groupMessage?.GroupMember;
+        var selfId = long.TryParse(message.SelfId, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedSelfId)
+            ? (long?)parsedSelfId
+            : null;
+        object sender = isDirect
+            ? new { user_id = senderId, nickname = message.Sender.Name ?? string.Empty }
+            : new Dictionary<string, object?>
+            {
+                ["user_id"] = senderId,
+                ["nickname"] = message.Sender.Name ?? member?.Nickname ?? string.Empty,
+                ["card"] = member?.Card ?? message.Member?.Nick ?? string.Empty,
+                ["role"] = RoleText(member?.Role, message.Member?.Role),
+                ["level"] = member?.Level is int sdkLevel ? sdkLevel.ToString(CultureInfo.InvariantCulture) : string.Empty,
+                ["title"] = member?.Title ?? string.Empty,
+            };
         return new
         {
+            self_id = selfId,
+            user_id = senderId,
             time = message.Timestamp.ToUnixTimeSeconds(),
-            message_type = message.IsDirect ? "private" : "group",
+            message_type = isDirect ? "private" : "group",
+            sub_type = isDirect ? "friend" : "normal",
             message_id = message.MessageId,
+            message_seq = message.MessageId,
             real_id = message.MessageId,
-            sender = new { user_id = WireId(message.Sender.Id, "sender.user_id"), nickname = message.Sender.Name },
+            sender,
             message = segments,
             raw_message = CqCode.Serialize(segments),
-            font = 0,
-            group_id = message.IsDirect ? (long?)null : WireId(message.Channel.Id, "group_id"),
+            font = 14,
+            message_format = "array",
+            post_type = IsSelfSender(message) ? "message_sent" : "message",
+            group_id = isDirect ? (long?)null : WireId(message.Channel.Id, "group_id"),
+            group_name = isDirect ? null : (member is null ? message.Channel.Name ?? string.Empty : groupMessage?.Group?.GroupName ?? message.Channel.Name ?? string.Empty),
+            status = "normal",
         };
     }
+
+    private static bool IsSelfSender(MessageEvent message) =>
+        long.TryParse(message.Sender.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var senderId) &&
+        long.TryParse(message.SelfId, NumberStyles.None, CultureInfo.InvariantCulture, out var selfId) &&
+        senderId == selfId;
+
+    private static string RoleText(QGroupRole? qqRole, MemberRole? sdkRole) => qqRole switch
+    {
+        QGroupRole.Owner => "owner",
+        QGroupRole.Admin => "admin",
+        QGroupRole.Member => "member",
+        _ => sdkRole switch
+        {
+            MemberRole.Owner => "owner",
+            MemberRole.Admin => "admin",
+            _ => "member",
+        },
+    };
 
     private static OneBotSegment ToWireSegment(OneBotSegment segment)
     {

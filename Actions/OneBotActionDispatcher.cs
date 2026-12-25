@@ -192,7 +192,7 @@ public sealed class OneBotActionDispatcher : IOneBotActionHandler, IOneBotQuickO
             case "get_msg":
                 var getMessageId = Id(p, "message_id");
                 var get = OneBotMessageReference(p);
-                return RewriteMessageId(await context.GetAsync(get.Sequence.ToString(), ToChannel(get)), getMessageId);
+                return RewriteMessageId(await context.GetAsync(get.Sequence.ToString(), ToChannel(get)), getMessageId, get.Sequence);
             case "get_forward_msg": return await context.GetForwardedAsync(FirstString(p, ["id", "forward_id", "message_id"]), cancellationToken);
             case "send_like": return await Void(context.SendLikeAsync(Id(p, "user_id"), NonNegativeInt(p, "times", 1)));
             case "get_login_info": return await context.GetLoginInfoAsync();
@@ -954,14 +954,15 @@ public sealed class OneBotActionDispatcher : IOneBotActionHandler, IOneBotQuickO
         ? Channel.Group(reference.PeerId.ToString())
         : Channel.Direct(reference.PeerId.ToString());
 
-    private static object? RewriteMessageId(object? value, long messageId)
+    private static object? RewriteMessageId(object? value, long messageId, long messageSeq)
     {
         if (value is null) return null;
         var element = JsonSerializer.SerializeToElement(value);
         if (element.ValueKind != JsonValueKind.Object) return value;
         var result = element.EnumerateObject().ToDictionary(property => property.Name, property => JsonValue(property.Value));
         result["message_id"] = messageId;
-        result["real_id"] = messageId;
+        result["message_seq"] = messageSeq;
+        result["real_id"] = messageSeq;
         return result;
     }
 
@@ -991,7 +992,8 @@ public sealed class OneBotActionDispatcher : IOneBotActionHandler, IOneBotQuickO
             var sequence = ProtocolId(nativeId.ToString());
             var id = await state.Messages.RegisterAsync(new OneBotMessageReference(Scene(channel), peerId, sequence)).ConfigureAwait(false);
             item["message_id"] = id;
-            if (item.ContainsKey("real_id")) item["real_id"] = id;
+            if (item.ContainsKey("message_seq")) item["message_seq"] = sequence;
+            if (item.ContainsKey("real_id")) item["real_id"] = sequence;
             rewritten.Add(item);
         }
         if (root.ValueKind == JsonValueKind.Array) return rewritten;

@@ -83,10 +83,81 @@ public sealed class OneBotEventMapperTests
             Assert.AreEqual("message_sent", mapped.PostType);
             Assert.AreEqual(20002L, mapped.Data["target_id"]);
             Assert.AreEqual(1, mapped.Data["message_id"]);
+            Assert.AreEqual(30003L, mapped.Data["message_seq"]);
+            Assert.AreEqual(30003L, mapped.Data["real_id"]);
+            Assert.AreEqual(14, mapped.Data["font"]);
+            Assert.AreEqual("array", mapped.Data["message_format"]);
+            Assert.AreEqual("normal", mapped.Data["status"]);
             Assert.IsTrue(registry.TryResolve(1, out var reference));
             Assert.AreEqual(new OneBotMessageReference(MessageScene.Friend, 20002, 30003), reference);
             using var json = JsonDocument.Parse(JsonSerializer.Serialize(mapped));
             Assert.AreEqual(JsonValueKind.Number, json.RootElement.GetProperty("self_id").ValueKind);
+        }
+        finally
+        {
+            if (Directory.Exists(Path.GetDirectoryName(path))) Directory.Delete(Path.GetDirectoryName(path)!, true);
+        }
+    }
+
+    [TestMethod]
+    public async Task MapAsync_GroupMessageIncludesFullLlbSenderAndSequenceFields()
+    {
+        var timestamp = DateTimeOffset.FromUnixTimeSeconds(1_798_217_431);
+        var raw = new QGroupMessage
+        {
+            PeerId = "302374225",
+            MessageId = "24038",
+            SenderId = "2978070909",
+            Time = timestamp,
+            Group = new QGroup { GroupId = "302374225", GroupName = "test-group" },
+            GroupMember = new QGroupMember
+            {
+                GroupId = "302374225",
+                UserId = "2978070909",
+                Nickname = "小可莉",
+                Card = "",
+                Title = "头衔",
+                Level = 100,
+                Role = QGroupRole.Member
+            }
+        };
+        var message = new MessageEvent
+        {
+            Platform = "qq",
+            SelfId = "2978070909",
+            Raw = raw,
+            MessageId = "24038",
+            Channel = Channel.Group("302374225") with { Name = "test-group" },
+            Sender = new User("2978070909") { Name = "小可莉" },
+            Member = new Member(new User("2978070909") { Name = "小可莉" }) { Role = MemberRole.Member },
+            Segments = [new TextSegment("q")],
+            Timestamp = timestamp
+        };
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "ids.json");
+        try
+        {
+            using var registry = await MessageIdRegistry.OpenAsync(path);
+
+            var mapped = await OneBotEventMapper.MapAsync(message, Format, registry);
+
+            Assert.AreEqual("message_sent", mapped.PostType);
+            Assert.AreEqual("group", mapped.MessageType);
+            Assert.AreEqual("normal", mapped.SubType);
+            Assert.AreEqual(1, mapped.Data["message_id"]);
+            Assert.AreEqual(24038L, mapped.Data["message_seq"]);
+            Assert.AreEqual(24038L, mapped.Data["real_id"]);
+            Assert.AreEqual(14, mapped.Data["font"]);
+            Assert.AreEqual("array", mapped.Data["message_format"]);
+            Assert.AreEqual("normal", mapped.Data["status"]);
+            Assert.AreEqual("test-group", mapped.Data["group_name"]);
+            Assert.AreEqual("q", mapped.Data["raw_message"]);
+            var sender = JsonSerializer.SerializeToElement(mapped.Data["sender"]);
+            Assert.AreEqual(2978070909L, sender.GetProperty("user_id").GetInt64());
+            Assert.AreEqual("小可莉", sender.GetProperty("nickname").GetString());
+            Assert.AreEqual("", sender.GetProperty("card").GetString());
+            Assert.AreEqual("member", sender.GetProperty("role").GetString());
+            Assert.AreEqual("100", sender.GetProperty("level").GetString());
+            Assert.AreEqual("头衔", sender.GetProperty("title").GetString());
         }
         finally
         {

@@ -68,12 +68,20 @@ public static class OneBotEventMapper
         var segments = message.Raw is QIncomingMessage { Segments.Count: > 0 } qqMessage
             ? MessageSegments.FromQq(qqMessage.Segments).ToArray()
             : MessageSegments.FromGeneric(message.Segments, message.Platform).ToArray();
+        var groupMessage = message.Raw as QGroupMessage;
+        var groupMember = groupMessage?.GroupMember;
+        var senderId = ProtocolId(message.Sender.Id);
         var data = new Dictionary<string, object?>
         {
             ["message_id"] = ProtocolId(message.MessageId),
-            ["user_id"] = ProtocolId(message.Sender.Id),
+            ["message_seq"] = ProtocolId(message.MessageId),
+            ["real_id"] = ProtocolId(message.MessageId),
+            ["user_id"] = senderId,
             ["message"] = format.UseArrayMessage ? segments : CqCode.Serialize(segments),
-            ["sender"] = new Dictionary<string, object?> { ["user_id"] = ProtocolId(message.Sender.Id), ["nickname"] = message.Sender.Name }
+            ["message_format"] = format.UseArrayMessage ? "array" : "string",
+            ["font"] = 14,
+            ["status"] = "normal",
+            ["sender"] = new Dictionary<string, object?> { ["user_id"] = senderId, ["nickname"] = message.Sender.Name }
         };
         if (format.IncludeRawMessage)
         {
@@ -90,15 +98,31 @@ public static class OneBotEventMapper
         }
 
         data["group_id"] = ProtocolId(message.Channel.Id);
+        data["group_name"] = groupMessage?.Group?.GroupName ?? message.Channel.Name ?? string.Empty;
         data["sender"] = new Dictionary<string, object?>
         {
-            ["user_id"] = ProtocolId(message.Sender.Id),
-            ["nickname"] = message.Sender.Name,
-            ["card"] = message.Member?.Nick,
-            ["role"] = message.Member is { Role: not MemberRole.Unknown } member ? member.Role.ToString().ToLowerInvariant() : null
+            ["user_id"] = senderId,
+            ["nickname"] = message.Sender.Name ?? groupMember?.Nickname ?? string.Empty,
+            ["card"] = groupMember?.Card ?? message.Member?.Nick ?? string.Empty,
+            ["role"] = RoleText(groupMember?.Role, message.Member?.Role),
+            ["level"] = groupMember?.Level is int memberLevel ? memberLevel.ToString(CultureInfo.InvariantCulture) : string.Empty,
+            ["title"] = groupMember?.Title ?? string.Empty
         };
         return Event(message, "message", data, messageType: "group", subType: "normal");
     }
+
+    private static string RoleText(QGroupRole? qqRole, MemberRole? sdkRole) => qqRole switch
+    {
+        QGroupRole.Owner => "owner",
+        QGroupRole.Admin => "admin",
+        QGroupRole.Member => "member",
+        _ => sdkRole switch
+        {
+            MemberRole.Owner => "owner",
+            MemberRole.Admin => "admin",
+            _ => "member",
+        },
+    };
 
     private static OneBotEvent MapReaction(MessageReactionEvent reaction)
     {
