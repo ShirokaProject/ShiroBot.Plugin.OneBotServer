@@ -152,14 +152,14 @@ public sealed class OneBotTransportProtocolTests
     [TestMethod]
     public void ReverseWebSocketConfig_SupportsUniversalAndSplitEndpoints()
     {
-        var universal = new OneBotReverseWebSocketConfig { UniversalUrl = "wss://example.test/universal" };
+        var universal = new OneBotReverseWebSocketConfig { UniversalUrls = ["wss://example.test/universal"] };
         var split = new OneBotReverseWebSocketConfig
         {
             ApiUrl = "wss://example.test/api",
             EventUrl = "wss://example.test/event"
         };
 
-        Assert.AreEqual("wss://example.test/universal", universal.UniversalUrl);
+        CollectionAssert.AreEqual(new[] { "wss://example.test/universal" }, universal.UniversalUrls.ToArray());
         Assert.AreEqual("wss://example.test/api", split.ApiUrl);
         Assert.AreEqual("wss://example.test/event", split.EventUrl);
     }

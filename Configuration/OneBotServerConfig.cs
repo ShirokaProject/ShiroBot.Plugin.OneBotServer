@@ -29,8 +29,10 @@ public sealed record OneBotServerConfig
     public OneBotHttpServerConfig Http { get; init; } = new();
     [ConfigField("客户端连接插件的 WebSocket 开关和路径。", Label = "正向 WebSocket")]
     public OneBotForwardWebSocketConfig ForwardWebSocket { get; init; } = new();
-    [ConfigField("插件主动连接 OneBot 客户端的地址和重连设置。", Label = "反向 WebSocket")]
+    [ConfigField("插件主动连接 OneBot 客户端的地址和重连设置；可配置多个通用地址，需按目标单独设置令牌或重连等待时请使用「反向 WebSocket 目标」。", Label = "反向 WebSocket")]
     public OneBotReverseWebSocketConfig ReverseWebSocket { get; init; } = new();
+    [ConfigField("配置多个独立的反向 WebSocket 目标，可分别设置启用状态、通用或分离地址、访问令牌和重连等待。", Label = "反向 WebSocket 目标")]
+    public IReadOnlyList<OneBotReverseWebSocketTargetConfig> ReverseWebSocketTargets { get; init; } = [];
     [ConfigField("将事件 POST 到这些 HTTP 目标，可分别设置鉴权和签名。", Label = "HTTP 事件上报")]
     public IReadOnlyList<OneBotHttpTargetConfig> HttpTargets { get; init; } = [];
     [ConfigField("OneBot 心跳事件开关和发送周期。", Label = "心跳事件")]
@@ -75,16 +77,31 @@ public sealed record OneBotReverseWebSocketConfig
 {
     [ConfigField("开启后主动连接配置的 WebSocket 地址。", Label = "启用反向连接")]
     public bool Enabled { get; init; }
-    /// <summary>Universal reverse WebSocket endpoint. Retained as the runtime-compatible alias.</summary>
-    [ConfigField("未填写 UniversalUrl 时使用此地址。", Label = "通用连接地址")]
-    public string? Url { get; init; }
-    [ConfigField("同时处理 API 请求和事件的反向连接地址。", Label = "通用 WebSocket 地址")]
-    public string? UniversalUrl { get; init; }
+    [ConfigField("同时处理 API 请求和事件的反向连接地址，可填写多个（共用全局访问令牌与重连等待）。", Label = "通用 WebSocket 地址", Placeholder = "ws://127.0.0.1:2536/OneBotv11")]
+    public IReadOnlyList<string> UniversalUrls { get; init; } = [];
     [ConfigField("仅接收 API 调用的反向连接地址。", Label = "API WebSocket 地址")]
     public string? ApiUrl { get; init; }
     [ConfigField("仅发送事件的反向连接地址。", Label = "事件 WebSocket 地址")]
     public string? EventUrl { get; init; }
     [ConfigField("反向 WebSocket 断开后再次连接前的等待时间。", Label = "重连等待（秒）")]
+    public int ReconnectDelaySeconds { get; init; } = 5;
+}
+
+public sealed record OneBotReverseWebSocketTargetConfig
+{
+    [ConfigField("可选的备注名称，便于区分多个反向 WebSocket 目标。", Label = "名称")]
+    public string? Name { get; init; }
+    [ConfigField("开启后主动连接此目标的 WebSocket 地址。", Label = "启用", Default = true)]
+    public bool Enabled { get; init; } = true;
+    [ConfigField("同时处理 API 请求和事件的反向连接地址；与 API/事件地址二选一。", Label = "通用 WebSocket 地址")]
+    public string? UniversalUrl { get; init; }
+    [ConfigField("仅接收 API 调用的反向连接地址。", Label = "API WebSocket 地址")]
+    public string? ApiUrl { get; init; }
+    [ConfigField("仅发送事件的反向连接地址。", Label = "事件 WebSocket 地址")]
+    public string? EventUrl { get; init; }
+    [ConfigField("发送给目标的 Bearer 访问令牌；留空继承全局访问令牌。", Label = "访问令牌", Type = "password")]
+    public string? AccessToken { get; init; }
+    [ConfigField("此反向连接断开后再次连接前的等待时间。", Label = "重连等待（秒）", Default = 5, Min = 0)]
     public int ReconnectDelaySeconds { get; init; } = 5;
 }
 

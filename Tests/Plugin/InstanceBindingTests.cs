@@ -57,7 +57,7 @@ public sealed class InstanceBindingTests
         {
             Http = new() { Enabled = false },
             ForwardWebSocket = new() { Enabled = false },
-            ReverseWebSocket = new() { Enabled = true, UniversalUrl = "ws://127.0.0.1:2536/one" },
+            ReverseWebSocket = new() { Enabled = true, UniversalUrls = ["ws://127.0.0.1:2536/one"] },
             Instances = [new() { InstanceId = "first", Port = 5700 }, new() { InstanceId = "second", Port = 5700 }]
         };
 

@@ -91,15 +91,22 @@ path = "/"
 [reverse_web_socket]
 enabled = false
 
-# Universal 反向 WebSocket。url 是兼容旧配置的别名。
-universal_url = "ws://127.0.0.1:2536/OneBotv11"
-# url = "ws://127.0.0.1:2536/OneBotv11"
+# 通用反向 WebSocket 地址列表，可填写一个或多个（共用全局 access_token 和 reconnect_delay_seconds）：
+universal_urls = ["ws://127.0.0.1:2536/OneBotv11"]
 
 # Universal 与分离模式二选一。分离模式示例：
 # api_url = "ws://127.0.0.1:2536/api"
 # event_url = "ws://127.0.0.1:2536/event"
 
 reconnect_delay_seconds = 5
+
+# 需要多个独立反向 WebSocket 目标（不同令牌、重连间隔或各自使用 Universal / API+Event 分离）时：
+# [[reverse_web_socket_targets]]
+# name = "TRSS-Yunzai"
+# enabled = true
+# universal_url = "ws://127.0.0.1:2536/OneBotv11"
+# access_token = "target-token"
+# reconnect_delay_seconds = 5
 
 [[http_targets]]
 url = "https://example.com/onebot/events"
@@ -168,7 +175,7 @@ enabled = false
 
 [reverse_web_socket]
 enabled = true
-universal_url = "ws://127.0.0.1:2536/OneBotv11"
+universal_urls = ["ws://127.0.0.1:2536/OneBotv11"]
 reconnect_delay_seconds = 3
 ```
 
@@ -304,7 +311,28 @@ enabled = false
 
 [reverse_web_socket]
 enabled = true
+universal_urls = [
+    "ws://127.0.0.1:2536/OneBotv11",
+    "ws://127.0.0.1:8080/onebot/v11/ws",
+]
+reconnect_delay_seconds = 3
+```
+
+如果需要连接多个独立的反向 WebSocket 目标（例如分别配置不同的 `access_token`、`reconnect_delay_seconds`，或分别开关、使用 API/Event 分离模式），可以使用 `[[reverse_web_socket_targets]]`（可与 `[reverse_web_socket]` 单独或同时使用）：
+
+```toml
+[[reverse_web_socket_targets]]
+name = "TRSS-Yunzai"
+enabled = true
 universal_url = "ws://127.0.0.1:2536/OneBotv11"
+access_token = "token-a"
+reconnect_delay_seconds = 5
+
+[[reverse_web_socket_targets]]
+name = "NoneBot2"
+enabled = true
+universal_url = "ws://127.0.0.1:8080/onebot/v11/ws"
+access_token = "token-b"
 reconnect_delay_seconds = 3
 ```
 

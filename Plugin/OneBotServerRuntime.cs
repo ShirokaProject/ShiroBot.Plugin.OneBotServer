@@ -37,6 +37,8 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
         if (config.Limits.EventQueueCapacity < 1) throw new ArgumentOutOfRangeException(nameof(config), "Event queue capacity must be positive.");
         if (config.Heartbeat.Enabled && config.Heartbeat.IntervalSeconds < 1) throw new ArgumentOutOfRangeException(nameof(config), "Heartbeat interval must be positive.");
         if (config.ReverseWebSocket.ReconnectDelaySeconds < 0) throw new ArgumentOutOfRangeException(nameof(config), "Reconnect delay cannot be negative.");
+        if ((config.ReverseWebSocketTargets ?? []).Any(target => target.ReconnectDelaySeconds < 0))
+            throw new ArgumentOutOfRangeException(nameof(config), "Reconnect delay cannot be negative.");
         if (config.HttpTargets.Any(target => target.TimeoutSeconds < 1)) throw new ArgumentOutOfRangeException(nameof(config), "HTTP target timeout must be positive.");
 
         _runtimeCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -68,19 +70,20 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
                      _actions, actionExecutor, runtimeToken).ConfigureAwait(false);
             }
 
-            if (config.ReverseWebSocket.Enabled)
+            foreach (var reverseEndpoint in ResolveReverseEndpoints(config))
             {
-                foreach (var (url, role) in ResolveReverseEndpoints(config.ReverseWebSocket))
-                {
-                    var endpoint = ParseWebSocketEndpoint(url);
-                    var client = new OneBotReverseWebSocketClient(
-                        new OneBotReverseWebSocketOptions(endpoint, selfId, role, config.AccessToken,
-                            TimeSpan.FromSeconds(config.ReverseWebSocket.ReconnectDelaySeconds),
-                            config.Limits.EventQueueCapacity, MaxWebSocketMessageBytes: 0),
-                        actionExecutor);
-                    _reverseWebSockets.Add(client);
-                    _reverseWebSocketTasks.Add(client.RunAsync(runtimeToken));
-                }
+                var client = new OneBotReverseWebSocketClient(
+                    new OneBotReverseWebSocketOptions(
+                        reverseEndpoint.Endpoint,
+                        selfId,
+                        reverseEndpoint.Role,
+                        reverseEndpoint.AccessToken,
+                        reverseEndpoint.ReconnectDelay,
+                        config.Limits.EventQueueCapacity,
+                        MaxWebSocketMessageBytes: 0),
+                    actionExecutor);
+                _reverseWebSockets.Add(client);
+                _reverseWebSocketTasks.Add(client.RunAsync(runtimeToken));
             }
 
             _httpPosters = config.HttpTargets.Select(target => CreateHttpPoster(target, selfId)).ToArray();
@@ -108,7 +111,7 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
         mapped = await EnrichGroupFileUrlsAsync(source, mapped, cancellationToken).ConfigureAwait(false);
         var evt = await PrepareEventAsync(source, mapped, state, cancellationToken).ConfigureAwait(false);
         state.Events.Push(evt);
-        var operations = new List<Task>(_httpPosters.Length + 2);
+        var operations = new List<Task>(_httpPosters.Length + _reverseWebSockets.Count + 1);
         if (_server is not null) operations.Add(_server.PublishEventAsync(evt, cancellationToken));
         operations.AddRange(_reverseWebSockets.Select(client => client.PublishEventAsync(evt, cancellationToken)));
         operations.AddRange(_httpPosters.Select(poster => poster.PostAsync(evt, cancellationToken)));
@@ -422,21 +425,76 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
         }
     }
 
-    private static IReadOnlyList<(string Url, OneBotWebSocketRole Role)> ResolveReverseEndpoints(OneBotReverseWebSocketConfig config)
-    {
-        var universal = config.UniversalUrl ?? config.Url;
-        if (!string.IsNullOrWhiteSpace(universal)) return [(universal, OneBotWebSocketRole.Universal)];
+    internal sealed record ResolvedReverseWebSocketEndpoint(
+        Uri Endpoint,
+        OneBotWebSocketRole Role,
+        string? AccessToken,
+        TimeSpan ReconnectDelay);
 
-        var endpoints = new List<(string, OneBotWebSocketRole)>();
-        if (!string.IsNullOrWhiteSpace(config.ApiUrl)) endpoints.Add((config.ApiUrl, OneBotWebSocketRole.Api));
-        if (!string.IsNullOrWhiteSpace(config.EventUrl)) endpoints.Add((config.EventUrl, OneBotWebSocketRole.Event));
-        if (endpoints.Count == 0) throw new InvalidOperationException("Reverse WebSocket requires url/universalUrl or apiUrl/eventUrl.");
+    internal static IReadOnlyList<ResolvedReverseWebSocketEndpoint> ResolveReverseEndpoints(OneBotServerConfig config)
+    {
+        var endpoints = new List<ResolvedReverseWebSocketEndpoint>();
+        if (config.ReverseWebSocket.Enabled)
+        {
+            var delay = TimeSpan.FromSeconds(config.ReverseWebSocket.ReconnectDelaySeconds);
+            foreach (var (endpoint, role) in ResolvePrimaryReverseEndpoints(config.ReverseWebSocket))
+                endpoints.Add(new(endpoint, role, config.AccessToken, delay));
+        }
+
+        foreach (var target in config.ReverseWebSocketTargets ?? [])
+        {
+            if (!target.Enabled) continue;
+            var accessToken = string.IsNullOrEmpty(target.AccessToken) ? config.AccessToken : target.AccessToken;
+            var delay = TimeSpan.FromSeconds(target.ReconnectDelaySeconds);
+            foreach (var (endpoint, role) in ResolveTargetReverseEndpoints(target))
+                endpoints.Add(new(endpoint, role, accessToken, delay));
+        }
+
+        return endpoints;
+    }
+
+    private static IReadOnlyList<(Uri Endpoint, OneBotWebSocketRole Role)> ResolvePrimaryReverseEndpoints(OneBotReverseWebSocketConfig config)
+    {
+        var universalEndpoints = new List<(Uri Endpoint, OneBotWebSocketRole Role)>();
+        var seenUniversal = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var url in config.UniversalUrls ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(url)) continue;
+            var endpoint = ParseWebSocketEndpoint(url);
+            if (seenUniversal.Add(endpoint.AbsoluteUri))
+                universalEndpoints.Add((endpoint, OneBotWebSocketRole.Universal));
+        }
+        if (universalEndpoints.Count > 0) return universalEndpoints;
+
+        var endpoints = new List<(Uri, OneBotWebSocketRole)>();
+        if (!string.IsNullOrWhiteSpace(config.ApiUrl)) endpoints.Add((ParseWebSocketEndpoint(config.ApiUrl), OneBotWebSocketRole.Api));
+        if (!string.IsNullOrWhiteSpace(config.EventUrl)) endpoints.Add((ParseWebSocketEndpoint(config.EventUrl), OneBotWebSocketRole.Event));
+        if (endpoints.Count == 0) throw new InvalidOperationException("Reverse WebSocket requires universalUrls or apiUrl/eventUrl.");
+        return endpoints;
+    }
+
+    private static IReadOnlyList<(Uri Endpoint, OneBotWebSocketRole Role)> ResolveTargetReverseEndpoints(OneBotReverseWebSocketTargetConfig target)
+    {
+        if (!string.IsNullOrWhiteSpace(target.UniversalUrl))
+            return [(ParseWebSocketEndpoint(target.UniversalUrl), OneBotWebSocketRole.Universal)];
+
+        var endpoints = new List<(Uri, OneBotWebSocketRole)>();
+        if (!string.IsNullOrWhiteSpace(target.ApiUrl)) endpoints.Add((ParseWebSocketEndpoint(target.ApiUrl), OneBotWebSocketRole.Api));
+        if (!string.IsNullOrWhiteSpace(target.EventUrl)) endpoints.Add((ParseWebSocketEndpoint(target.EventUrl), OneBotWebSocketRole.Event));
+        if (endpoints.Count == 0)
+        {
+            var label = string.IsNullOrWhiteSpace(target.Name)
+                ? "Reverse WebSocket target"
+                : $"Reverse WebSocket target '{target.Name.Trim()}'";
+            throw new InvalidOperationException($"{label} requires universalUrl or apiUrl/eventUrl.");
+        }
         return endpoints;
     }
 
     private static Uri ParseWebSocketEndpoint(string value)
     {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("ws" or "wss"))
+        var trimmed = value.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("ws" or "wss"))
             throw new InvalidOperationException("Reverse WebSocket endpoints must be absolute ws:// or wss:// URLs.");
         return endpoint;
     }

@@ -1,13 +1,21 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
 using ShiroBot.Plugin.OneBotServer.Bridges;
 using ShiroBot.Plugin.OneBotServer.Configuration;
 using ShiroBot.Plugin.OneBotServer.Events;
 using ShiroBot.Plugin.OneBotServer.Plugin;
 using ShiroBot.Plugin.OneBotServer.Protocol;
+using ShiroBot.Plugin.OneBotServer.Transports;
 using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Config;
 using ShiroBot.SDK.Models;
@@ -22,7 +30,7 @@ public sealed class OneBotRuntimeAndServiceTests
     {
         var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         var runtime = new OneBotServerRuntime(new RuntimeFacade(), directory);
-        var invalid = DisabledConfig() with { ReverseWebSocket = new() { Enabled = true, Url = "invalid" } };
+        var invalid = DisabledConfig() with { ReverseWebSocket = new() { Enabled = true, UniversalUrls = ["invalid"] } };
 
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.StartAsync(invalid, CancellationToken.None));
         await runtime.StartAsync(DisabledConfig(), CancellationToken.None);
@@ -318,6 +326,330 @@ public sealed class OneBotRuntimeAndServiceTests
         }
     }
 
+    [TestMethod]
+    public void Configuration_ReverseWebSocketSupportsMultipleUrlsAndTargets()
+    {
+        var config = new OneBotServerConfig
+        {
+            AccessToken = "global-token",
+            ReverseWebSocket = new()
+            {
+                Enabled = true,
+                UniversalUrls =
+                [
+                    "ws://127.0.0.1:1145/OneBotv11",
+                    " ws://127.0.0.1:1145/OneBotv11 ",
+                    "ws://127.0.0.1:2536/OneBotv11",
+                    "   ",
+                ],
+                ReconnectDelaySeconds = 7,
+            },
+            ReverseWebSocketTargets =
+            [
+                new()
+                {
+                    Name = "NoneBot",
+                    Enabled = true,
+                    UniversalUrl = "ws://127.0.0.1:8080/onebot/v11/ws",
+                    AccessToken = "target-token",
+                    ReconnectDelaySeconds = 3,
+                },
+                new()
+                {
+                    Name = "SplitTarget",
+                    Enabled = true,
+                    ApiUrl = "ws://127.0.0.1:9001/api",
+                    EventUrl = "ws://127.0.0.1:9001/event",
+                    AccessToken = "",
+                    ReconnectDelaySeconds = 9,
+                },
+                new()
+                {
+                    Name = "DisabledTarget",
+                    Enabled = false,
+                },
+            ],
+        };
+
+        var resolved = OneBotServerRuntime.ResolveReverseEndpoints(config);
+
+        Assert.AreEqual(5, resolved.Count);
+        Assert.AreEqual("ws://127.0.0.1:1145/OneBotv11", resolved[0].Endpoint.AbsoluteUri);
+        Assert.AreEqual(OneBotWebSocketRole.Universal, resolved[0].Role);
+        Assert.AreEqual("global-token", resolved[0].AccessToken);
+        Assert.AreEqual(TimeSpan.FromSeconds(7), resolved[0].ReconnectDelay);
+
+        Assert.AreEqual("ws://127.0.0.1:2536/OneBotv11", resolved[1].Endpoint.AbsoluteUri);
+        Assert.AreEqual(OneBotWebSocketRole.Universal, resolved[1].Role);
+        Assert.AreEqual("global-token", resolved[1].AccessToken);
+        Assert.AreEqual(TimeSpan.FromSeconds(7), resolved[1].ReconnectDelay);
+
+        Assert.AreEqual("ws://127.0.0.1:8080/onebot/v11/ws", resolved[2].Endpoint.AbsoluteUri);
+        Assert.AreEqual(OneBotWebSocketRole.Universal, resolved[2].Role);
+        Assert.AreEqual("target-token", resolved[2].AccessToken);
+        Assert.AreEqual(TimeSpan.FromSeconds(3), resolved[2].ReconnectDelay);
+
+        Assert.AreEqual("ws://127.0.0.1:9001/api", resolved[3].Endpoint.AbsoluteUri);
+        Assert.AreEqual(OneBotWebSocketRole.Api, resolved[3].Role);
+        Assert.AreEqual("global-token", resolved[3].AccessToken);
+        Assert.AreEqual(TimeSpan.FromSeconds(9), resolved[3].ReconnectDelay);
+
+        Assert.AreEqual("ws://127.0.0.1:9001/event", resolved[4].Endpoint.AbsoluteUri);
+        Assert.AreEqual(OneBotWebSocketRole.Event, resolved[4].Role);
+        Assert.AreEqual("global-token", resolved[4].AccessToken);
+        Assert.AreEqual(TimeSpan.FromSeconds(9), resolved[4].ReconnectDelay);
+
+        var enabledAttr = typeof(OneBotReverseWebSocketTargetConfig)
+            .GetProperty(nameof(OneBotReverseWebSocketTargetConfig.Enabled))!
+            .GetCustomAttribute<ConfigFieldAttribute>();
+        Assert.IsNotNull(enabledAttr);
+        Assert.AreEqual(true, enabledAttr.Default);
+
+        var delayAttr = typeof(OneBotReverseWebSocketTargetConfig)
+            .GetProperty(nameof(OneBotReverseWebSocketTargetConfig.ReconnectDelaySeconds))!
+            .GetCustomAttribute<ConfigFieldAttribute>();
+        Assert.IsNotNull(delayAttr);
+        Assert.AreEqual(5, delayAttr.Default);
+
+        Assert.IsNull(typeof(OneBotReverseWebSocketConfig).GetProperty("Url"));
+        Assert.IsNull(typeof(OneBotReverseWebSocketConfig).GetProperty("UniversalUrl"));
+    }
+
+    [TestMethod]
+    public void Migration_MovesLegacyReverseWebSocketUrlIntoUniversalUrlsWithoutTouchingOtherSections()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var configPath = Path.Combine(directory, "config.toml");
+        try
+        {
+            File.WriteAllText(configPath, """
+                enabled = true
+
+                [[http_targets]]
+                url = "https://example.test/events"
+
+                [reverse_web_socket]
+                enabled = true
+                url = "ws://172.18.0.1:1145/OneBotv11" # legacy url
+                universal_url = ""
+                reconnect_delay_seconds = 5
+                universal_urls = []
+
+                [[reverse_web_socket_targets]]
+                universal_url = "ws://127.0.0.1:8080/onebot"
+                """);
+
+            var migrated = OneBotServerPlugin.MigrateLegacyReverseWebSocketUrls(configPath, new OneBotServerConfig
+            {
+                ReverseWebSocket = new() { Enabled = true, UniversalUrls = ["ws://127.0.0.1:2536/OneBotv11"] },
+            });
+
+            CollectionAssert.AreEqual(
+                new[] { "ws://172.18.0.1:1145/OneBotv11", "ws://127.0.0.1:2536/OneBotv11" },
+                migrated.ReverseWebSocket.UniversalUrls.ToArray());
+
+            var rewritten = File.ReadAllText(configPath);
+            StringAssert.Contains(rewritten, "url = \"https://example.test/events\"");
+            StringAssert.Contains(rewritten, "universal_url = \"ws://127.0.0.1:8080/onebot\"");
+            Assert.IsFalse(rewritten.Contains("ws://172.18.0.1:1145/OneBotv11", StringComparison.Ordinal));
+            Assert.IsFalse(rewritten.Contains("universal_url = \"\"", StringComparison.Ordinal));
+
+            // Calling again is a no-op.
+            Assert.AreSame(migrated, OneBotServerPlugin.MigrateLegacyReverseWebSocketUrls(configPath, migrated));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task Runtime_RejectsInvalidReverseWebSocketTargetConfiguration()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var runtime = new OneBotServerRuntime(new RuntimeFacade(), directory);
+        try
+        {
+            var missingUrl = DisabledConfig() with
+            {
+                ReverseWebSocketTargets = [new() { Name = "Empty", Enabled = true }],
+            };
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.StartAsync(missingUrl, CancellationToken.None));
+
+            var negativeDelay = DisabledConfig() with
+            {
+                ReverseWebSocketTargets = [new() { Enabled = false, ReconnectDelaySeconds = -1 }],
+            };
+            await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() => runtime.StartAsync(negativeDelay, CancellationToken.None));
+
+            var invalidExtraUrl = DisabledConfig() with
+            {
+                ReverseWebSocket = new() { Enabled = true, UniversalUrls = ["http://not-ws.example"] },
+            };
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.StartAsync(invalidExtraUrl, CancellationToken.None));
+        }
+        finally
+        {
+            await runtime.DisposeAsync();
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task Runtime_ConnectsMultipleReverseWebSocketsWithIndependentTokensAndBroadcastsEvents()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var connectedOne = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connectedTwo = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connectedThree = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var messageOne = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var messageTwo = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var messageThree = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var actionResponseThree = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        app.UseWebSockets();
+
+        app.MapGet("/ws1", async httpContext =>
+        {
+            using var socket = await httpContext.WebSockets.AcceptWebSocketAsync();
+            connectedOne.TrySetResult(httpContext.Request.Headers.Authorization.ToString());
+            await ReceiveLifecycleAndMessageAsync(socket, messageOne, timeout.Token);
+        });
+        app.MapGet("/ws2", async httpContext =>
+        {
+            using var socket = await httpContext.WebSockets.AcceptWebSocketAsync();
+            connectedTwo.TrySetResult(httpContext.Request.Headers.Authorization.ToString());
+            await ReceiveLifecycleAndMessageAsync(socket, messageTwo, timeout.Token);
+        });
+        app.MapGet("/ws3", async httpContext =>
+        {
+            using var socket = await httpContext.WebSockets.AcceptWebSocketAsync();
+            connectedThree.TrySetResult(httpContext.Request.Headers.Authorization.ToString());
+            await ReceiveLifecycleAndMessageAsync(socket, messageThree, timeout.Token, async ws =>
+            {
+                var payload = Encoding.UTF8.GetBytes("""{"action":"get_login_info","params":{},"echo":"ws3-echo"}""");
+                await ws.SendAsync(payload, WebSocketMessageType.Text, true, timeout.Token);
+                actionResponseThree.TrySetResult(await ReceiveJsonAsync(ws, timeout.Token));
+            });
+        });
+
+        await app.StartAsync(timeout.Token);
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        var wsBase = address.Replace("http://", "ws://", StringComparison.Ordinal);
+
+        var runtime = new OneBotServerRuntime(new RuntimeFacade(), directory);
+        try
+        {
+            var config = DisabledConfig() with
+            {
+                AccessToken = "global-secret",
+                ReverseWebSocket = new()
+                {
+                    Enabled = true,
+                    UniversalUrls = [wsBase + "/ws1", wsBase + "/ws2"],
+                    ReconnectDelaySeconds = 1,
+                },
+                ReverseWebSocketTargets =
+                [
+                    new()
+                    {
+                        Name = "CustomTokenTarget",
+                        Enabled = true,
+                        UniversalUrl = wsBase + "/ws3",
+                        AccessToken = "custom-secret",
+                        ReconnectDelaySeconds = 1,
+                    },
+                    new()
+                    {
+                        Name = "DisabledTarget",
+                        Enabled = false,
+                        UniversalUrl = wsBase + "/unused",
+                    },
+                ],
+            };
+
+            await runtime.StartAsync(config, timeout.Token);
+
+            Assert.AreEqual("Bearer global-secret", await connectedOne.Task.WaitAsync(timeout.Token));
+            Assert.AreEqual("Bearer global-secret", await connectedTwo.Task.WaitAsync(timeout.Token));
+            Assert.AreEqual("Bearer custom-secret", await connectedThree.Task.WaitAsync(timeout.Token));
+
+            await runtime.PublishAsync(new MessageEvent
+            {
+                Platform = "qq",
+                SelfId = "10001",
+                MessageId = "501",
+                Channel = Channel.Group("77"),
+                Sender = new User("66"),
+                Segments = [new TextSegment("hello all")],
+            }, config.EventFormat, timeout.Token);
+
+            var evtOne = await messageOne.Task.WaitAsync(timeout.Token);
+            var evtTwo = await messageTwo.Task.WaitAsync(timeout.Token);
+            var evtThree = await messageThree.Task.WaitAsync(timeout.Token);
+            Assert.AreEqual("message", evtOne.GetProperty("post_type").GetString());
+            Assert.AreEqual("message", evtTwo.GetProperty("post_type").GetString());
+            Assert.AreEqual("message", evtThree.GetProperty("post_type").GetString());
+
+            var response = await actionResponseThree.Task.WaitAsync(timeout.Token);
+            Assert.AreEqual(0, response.GetProperty("retcode").GetInt32());
+            Assert.AreEqual("ws3-echo", response.GetProperty("echo").GetString());
+
+            await runtime.StopAsync(CancellationToken.None);
+        }
+        finally
+        {
+            await runtime.DisposeAsync();
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task ReceiveLifecycleAndMessageAsync(
+        WebSocket socket,
+        TaskCompletionSource<JsonElement> messageResult,
+        CancellationToken cancellationToken,
+        Func<WebSocket, Task>? afterMessage = null)
+    {
+        var lifecycle = await ReceiveJsonAsync(socket, cancellationToken);
+        Assert.AreEqual("meta_event", lifecycle.GetProperty("post_type").GetString());
+        Assert.AreEqual("connect", lifecycle.GetProperty("sub_type").GetString());
+
+        var message = await ReceiveJsonAsync(socket, cancellationToken);
+        messageResult.TrySetResult(message);
+        if (afterMessage is not null) await afterMessage(socket);
+
+        var drainBuffer = new byte[1024];
+        try
+        {
+            while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+            {
+                var received = await socket.ReceiveAsync(drainBuffer, cancellationToken);
+                if (received.MessageType == WebSocketMessageType.Close) break;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+    }
+
+    private static async Task<JsonElement> ReceiveJsonAsync(WebSocket socket, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[4096];
+        using var stream = new MemoryStream();
+        WebSocketReceiveResult result;
+        do
+        {
+            result = await socket.ReceiveAsync(buffer, cancellationToken);
+            stream.Write(buffer, 0, result.Count);
+        } while (!result.EndOfMessage);
+        using var document = JsonDocument.Parse(stream.ToArray());
+        return document.RootElement.Clone();
+    }
+
     private static int GetFreePort()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -379,6 +711,7 @@ public sealed class OneBotRuntimeAndServiceTests
         public (long GroupId, string FileId)? GroupFileUrlRequest { get; private set; }
         public string GroupFileUrl { get; init; } = "https://example.test/file";
         public override Task<string> GetSelfIdAsync() { SelfIdCalls++; return Task.FromResult("10001"); }
+        public override Task<object?> GetLoginInfoAsync() => Task.FromResult<object?>(new { user_id = 10001L, nickname = "bot" });
         public override Task<string> GetGroupFileUrlAsync(long groupId, string fileId)
         {
             GroupFileUrlRequest = (groupId, fileId);
