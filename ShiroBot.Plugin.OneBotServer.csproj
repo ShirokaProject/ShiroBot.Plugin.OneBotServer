@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>0.2.15</Version>
+    <Version>0.2.16</Version>
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -9,7 +9,7 @@
     <ShiroBotPluginSharedAssemblies>ShiroBot.Model.QQ;ShiroBot.Model.Discord;ShiroBot.Model.Telegram</ShiroBotPluginSharedAssemblies>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="ShiroBot.SDK" Version="1.0.6" />
+    <PackageReference Include="ShiroBot.SDK" Version="1.0.7" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.12" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

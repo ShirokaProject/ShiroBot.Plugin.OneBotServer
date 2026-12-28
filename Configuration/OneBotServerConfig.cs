@@ -16,10 +16,10 @@ public sealed record OneBotServerConfig
     [ConfigField("默认 HTTP / 正向 WebSocket 端口，多实例端点可单独覆盖。", Label = "监听端口")]
     public int Port { get; init; } = 5700;
     /// <summary>Explicit adapter binding for one endpoint. If absent, exactly one loaded adapter instance is required.</summary>
-    [ConfigField("单端点绑定的适配器实例；留空要求宿主恰好只有一个已加载实例。", Label = "适配器实例 ID")]
+    [ConfigField("单端点绑定的适配器实例。使用多实例端点或由纯反向目标指定实例时留空。", Label = "适配器实例 ID")]
     public string? InstanceId { get; init; }
     /// <summary>Multiple independently addressed endpoints. Each entry may override host, port, and access token.</summary>
-    [ConfigField("每个端点显式绑定一个适配器实例；非空时使用此列表建立独立端点。", Label = "多实例端点")]
+    [ConfigField("按实例分配独立监听地址和端口。仅使用反向连接时可直接在反向目标中指定实例。", Label = "多实例端点")]
     public IReadOnlyList<OneBotServerInstanceConfig> Instances { get; init; } = [];
     [ConfigField("优先使用适配器账号 ID；适配器无法查询账号时使用此值。多实例时请保持 0。", Label = "机器人身份 ID")]
     public string SelfId { get; init; } = "0";
@@ -75,7 +75,7 @@ public sealed record OneBotForwardWebSocketConfig
 
 public sealed record OneBotReverseWebSocketConfig
 {
-    [ConfigField("开启后主动连接配置的 WebSocket 地址。", Label = "启用反向连接")]
+    [ConfigField("开启后所有已绑定实例都会连接这里的地址。按实例分流请关闭此项，改用反向 WebSocket 目标。", Label = "启用反向连接")]
     public bool Enabled { get; init; }
     [ConfigField("同时处理 API 请求和事件的反向连接地址，可填写多个（共用全局访问令牌与重连等待）。", Label = "通用 WebSocket 地址", Placeholder = "ws://127.0.0.1:2536/OneBotv11")]
     public IReadOnlyList<string> UniversalUrls { get; init; } = [];
@@ -89,6 +89,8 @@ public sealed record OneBotReverseWebSocketConfig
 
 public sealed record OneBotReverseWebSocketTargetConfig
 {
+    [ConfigField("只连接指定的宿主适配器实例。留空时所有已绑定实例都会连接此目标。", Label = "适配器实例 ID", Placeholder = "例如 qq-main")]
+    public string? InstanceId { get; init; }
     [ConfigField("可选的备注名称，便于区分多个反向 WebSocket 目标。", Label = "名称")]
     public string? Name { get; init; }
     [ConfigField("开启后主动连接此目标的 WebSocket 地址。", Label = "启用", Default = true)]
@@ -99,7 +101,7 @@ public sealed record OneBotReverseWebSocketTargetConfig
     public string? ApiUrl { get; init; }
     [ConfigField("仅发送事件的反向连接地址。", Label = "事件 WebSocket 地址")]
     public string? EventUrl { get; init; }
-    [ConfigField("发送给目标的 Bearer 访问令牌；留空继承全局访问令牌。", Label = "访问令牌", Type = "password")]
+    [ConfigField("发送给目标的 Bearer 访问令牌；留空依次继承实例和全局访问令牌。", Label = "访问令牌", Type = "password")]
     public string? AccessToken { get; init; }
     [ConfigField("此反向连接断开后再次连接前的等待时间。", Label = "重连等待（秒）", Default = 5, Min = 0)]
     public int ReconnectDelaySeconds { get; init; } = 5;

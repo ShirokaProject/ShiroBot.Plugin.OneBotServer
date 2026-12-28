@@ -17,9 +17,9 @@
 ## 运行要求
 
 - .NET 11
-- ShiroBot 1.0.6 或更高版本
+- ShiroBot 1.0.7 或更高版本
 - `ShiroBot.Model.QQ` ABI 1.3 或更高兼容版本
-- `ShiroBot.SDK` NuGet 1.0.6
+- `ShiroBot.SDK` NuGet 1.0.7
 - 至少一个已加载的适配器实例
 
 插件本身不连接平台。普通消息 API 使用 SDK 的平台无关模型；群管理、好友、文件和其他 QQ 扩展 action 需要适配器实现相应的可选 SDK 接口，否则会返回明确的 unsupported 错误。
@@ -146,7 +146,7 @@ event_queue_capacity = 1024
 
 ### 多个适配器实例
 
-每个 `[[instances]]` 会启动独立 OneBot 监听端点。多实例时必须显式指定 `instance_id`，且各监听地址/端口不能冲突；标准 OneBot 请求没有实例选择字段，因此每个适配器实例需要自己的端口。`host`、`port` 和 `access_token` 可按实例覆盖顶层默认值。请求 flag 密钥、消息 ID 映射和插件存储目录均按实例隔离。实例 ID 是宿主提供的不透明字符串，不需要是 QQ 数字账号。
+开启 HTTP 或正向 WebSocket 时，为每个适配器实例添加一个 `[[instances]]` 并填写 `instance_id`。标准 OneBot 请求没有实例选择字段，同一地址上的每个实例需要独立端口。`host`、`port` 和 `access_token` 可按实例覆盖顶层默认值。请求 flag 密钥、消息 ID 映射和插件存储目录均按实例隔离。实例 ID 是宿主提供的不透明字符串，不需要是 QQ 数字账号。
 
 ```toml
 [[instances]]
@@ -164,9 +164,16 @@ access_token = "alt-token"
 
 其他 HTTP、WebSocket、回调和事件格式选项仍可使用顶层配置。配置引用未加载/已移除的适配器实例时会明确报错并尝试恢复上一份配置，不会切换到默认实例。
 
-如果只使用反向 WebSocket，可以关闭本地 HTTP 和正向 WebSocket：
+### 按适配器分配反向 WebSocket
+
+在面板的「反向 WebSocket 目标」里，每个地址填写一个「适配器实例 ID」。例如，`qq-main` 连接两个服务，`qq-alt` 只连接第三个。每个服务发来的 API 调用由该连接绑定的实例处理，事件也只发送到对应连接。请把示例中的实例 ID、地址和令牌换成实际值。
+
+仅使用反向目标时，关闭 HTTP、正向 WebSocket 和全局反向连接，清空顶层 `instance_id`、`instances` 和 HTTP 上报目标。插件自动从启用的目标中提取实例 ID，同一实例只启动一次。下面是一份独立配置，替换对应配置项即可，避免重复声明 TOML 表。
 
 ```toml
+enabled = true
+self_id = "0"
+
 [http]
 enabled = false
 
@@ -174,10 +181,27 @@ enabled = false
 enabled = false
 
 [reverse_web_socket]
-enabled = true
-universal_urls = ["ws://127.0.0.1:2536/OneBotv11"]
-reconnect_delay_seconds = 3
+enabled = false
+
+[[reverse_web_socket_targets]]
+instance_id = "qq-main"
+universal_url = "ws://127.0.0.1:2536/OneBotv11"
+access_token = "main-token"
+
+[[reverse_web_socket_targets]]
+instance_id = "qq-main"
+universal_url = "ws://127.0.0.1:8080/onebot/v11/ws"
+access_token = "second-service-token"
+
+[[reverse_web_socket_targets]]
+instance_id = "qq-alt"
+universal_url = "ws://127.0.0.1:2537/OneBotv11"
+access_token = "alt-token"
 ```
+
+- 同时需要正向监听时，保留上节的 `[[instances]]` 和对应端口，再按实例添加反向目标。目标令牌留空时继承实例令牌，再回退到全局令牌。
+- **共享目标会收到所有已绑定实例的事件。** 未填写实例 ID 的反向目标和启用的全局 `[reverse_web_socket]` 都是共享连接。混用共享目标、HTTP 上报与专属目标时，请显式声明绑定的实例。仅需专属连接时请关闭全局反向连接。
+- 对于分离连接，同一目标中的 `api_url` 和 `event_url` 使用同一个实例 ID。停用的目标不参与自动绑定。未加载或未绑定的实例会触发配置错误，不会回退到其他账号。
 
 ## 服务端点
 

@@ -12,8 +12,9 @@ namespace ShiroBot.Plugin.OneBotServer.Plugin;
 [BotPlugin(
     "OneBotServer",
     Name = "OneBot Server",
-    Version = "0.2.15",
+    Version = "0.2.16",
     Author = "ShirokaProject",
+    Models = [BotPlatform.QQ],
     Category = PluginCategory.Utility,
     Description = "Exposes ShiroBot QQ events and actions through the OneBot v11 protocol.",
     GithubRepo = "ShirokaProject/ShiroBot.Plugin.OneBotServer",
@@ -77,7 +78,7 @@ public sealed class OneBotServerPlugin : PluginBase<OneBotServerConfig>
             _config = migrated;
             _configurationFingerprint = fingerprint;
             if (migratedChanged) Context.Config.Save(migrated);
-            BotLog.Info($"OneBot Server configuration reloaded for {migrated.Instances.Count} configured instance(s).");
+            BotLog.Info("OneBot Server configuration reloaded.");
         }
         finally { _configurationGate.Release(); }
     }

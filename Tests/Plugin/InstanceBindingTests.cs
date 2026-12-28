@@ -1,3 +1,6 @@
+using System.Net.WebSockets;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using ShiroBot.Plugin.OneBotServer.Bridges;
 using ShiroBot.Plugin.OneBotServer.Configuration;
 using ShiroBot.Plugin.OneBotServer.Events;
@@ -16,6 +19,116 @@ namespace ShiroBot.Plugin.OneBotServer.Tests.Plugin;
 [TestClass]
 public sealed class InstanceBindingTests
 {
+    [TestMethod]
+    public void Resolve_RoutesTargetsByIdAndPreservesSharedEndpointsAndTokenPrecedence()
+    {
+        var context = new FakeContext();
+        var config = new OneBotServerConfig
+        {
+            AccessToken = "global",
+            Instances = [new() { InstanceId = "first", Port = 5701, AccessToken = "one" },
+                         new() { InstanceId = "second", Port = 5702 }],
+            ReverseWebSocketTargets =
+            [
+                new() { InstanceId = " FIRST ", UniversalUrl = "ws://localhost/one" },
+                new() { InstanceId = "second", ApiUrl = "ws://localhost/api", EventUrl = "ws://localhost/event", AccessToken = "two" },
+                new() { UniversalUrl = "ws://localhost/shared" },
+                new() { InstanceId = "deleted", Enabled = false }
+            ]
+        };
+        var bindings = OneBotInstanceBinding.Resolve(config, context.Instances, context.PluginDirectory);
+        var first = OneBotServerRuntime.ResolveReverseEndpoints(bindings[0].Config);
+        var second = OneBotServerRuntime.ResolveReverseEndpoints(bindings[1].Config);
+        CollectionAssert.AreEqual(new[] { "/one", "/shared" }, first.Select(e => e.Endpoint.AbsolutePath).ToArray());
+        CollectionAssert.AreEqual(new[] { "one", "one" }, first.Select(e => e.AccessToken).ToArray());
+        CollectionAssert.AreEqual(new[] { "/api", "/event", "/shared" }, second.Select(e => e.Endpoint.AbsolutePath).ToArray());
+        CollectionAssert.AreEqual(new[] { "two", "two", "global" }, second.Select(e => e.AccessToken).ToArray());
+        Assert.ThrowsExactly<InvalidOperationException>(() => OneBotInstanceBinding.Resolve(
+            config with { Instances = [config.Instances[0]] }, context.Instances, context.PluginDirectory));
+    }
+
+    [TestMethod]
+    public void Resolve_InfersOnlyExplicitReverseDestinationsWithoutExtraListeners()
+    {
+        var context = new FakeContext();
+        var config = new OneBotServerConfig
+        {
+            Http = new() { Enabled = false },
+            ForwardWebSocket = new() { Enabled = false },
+            ReverseWebSocketTargets =
+            [
+                new() { InstanceId = "first", UniversalUrl = "ws://localhost/a" },
+                new() { InstanceId = "FIRST", UniversalUrl = "ws://localhost/b" },
+                new() { InstanceId = "second", Enabled = false }
+            ]
+        };
+        var binding = OneBotInstanceBinding.Resolve(config, context.Instances, context.PluginDirectory).Single();
+        Assert.AreEqual("first", binding.InstanceId);
+        Assert.AreEqual(2, OneBotServerRuntime.ResolveReverseEndpoints(binding.Config).Count);
+        foreach (var invalid in new[]
+        {
+            config with { ForwardWebSocket = new() { Enabled = true } },
+            config with { ReverseWebSocketTargets = [..config.ReverseWebSocketTargets, new() { UniversalUrl = "ws://localhost/shared" }] },
+            config with { ReverseWebSocketTargets = [new() { InstanceId = "missing", UniversalUrl = "ws://localhost/missing" }] }
+        })
+            Assert.ThrowsExactly<InvalidOperationException>(() => OneBotInstanceBinding.Resolve(invalid, context.Instances, context.PluginDirectory));
+    }
+
+    [TestMethod]
+    public async Task Coordinator_ReverseWebSocketsUseTheirOwnAdapterForActionsAndEvents()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var server = builder.Build();
+        var results = System.Threading.Channels.Channel.CreateUnbounded<(string Path, string Token, string Self, string Adapter)>();
+        var events = System.Threading.Channels.Channel.CreateUnbounded<(string Path, string Reason)>();
+        server.UseWebSockets();
+        server.Run(async http =>
+        {
+            using var socket = await http.WebSockets.AcceptWebSocketAsync();
+            var buffer = new byte[4096];
+            async Task<JsonElement> ReadAsync()
+            {
+                var frame = await socket.ReceiveAsync(buffer, token);
+                if (!frame.EndOfMessage) throw new InvalidDataException("Expected a small single-frame response.");
+                return JsonSerializer.Deserialize<JsonElement>(buffer.AsSpan(0, frame.Count));
+            }
+            // The universal socket announces the connection before receiving actions.
+            await ReadAsync();
+            await socket.SendAsync("{\"action\":\"get_login_info\",\"params\":{}}"u8.ToArray(), WebSocketMessageType.Text, true, token);
+            var reply = await ReadAsync();
+            await results.Writer.WriteAsync((http.Request.Path.Value!, http.Request.Headers.Authorization.ToString(),
+                http.Request.Headers["X-Self-ID"].ToString(), reply.GetProperty("data").GetProperty("instance_id").GetString()!), token);
+            var evt = await ReadAsync();
+            await events.Writer.WriteAsync((http.Request.Path.Value!, evt.GetProperty("reason").GetString()!), token);
+            await socket.ReceiveAsync(buffer, token);
+        });
+        await server.StartAsync(token);
+        var url = server.Urls.Single().Replace("http://", "ws://");
+        var context = new FakeContext();
+        await using var coordinator = new OneBotMultiInstanceRuntime(context, context.PluginDirectory,
+            instanceRuntimeFactory: (_, directory, instanceId) => new OneBotServerRuntime(
+                InstanceScopedOneBotContextFacade.Bind(new HttpProbeFacade(context), context, instanceId), directory));
+        await coordinator.StartAsync(new OneBotServerConfig
+        {
+            Http = new() { Enabled = false },
+            ForwardWebSocket = new() { Enabled = false },
+            ReverseWebSocketTargets =
+            [
+                new() { InstanceId = "first", UniversalUrl = url + "/a", AccessToken = "one" },
+                new() { InstanceId = "second", UniversalUrl = url + "/b", AccessToken = "two" }
+            ]
+        }, token);
+        var received = new[] { await results.Reader.ReadAsync(token), await results.Reader.ReadAsync(token) };
+        CollectionAssert.AreEquivalent(new[] { ("/a", "Bearer one", "10001", "first"), ("/b", "Bearer two", "10002", "second") }, received);
+        foreach (var id in new[] { "first", "second" })
+            await coordinator.PublishAsync(new BotOfflineEvent { Platform = "qq", InstanceId = id, Reason = id }, new(), token);
+        var delivered = new[] { await events.Reader.ReadAsync(token), await events.Reader.ReadAsync(token) };
+        CollectionAssert.AreEquivalent(new[] { ("/a", "first"), ("/b", "second") }, delivered);
+    }
+
     [TestMethod]
     public void Resolve_RequiresExplicitSelectionWhenMultipleAdaptersAndSeparatesStorage()
     {
@@ -507,7 +620,7 @@ public sealed class InstanceBindingTests
 
     private sealed class HttpProbeFacade(FakeContext context) : OneBotContextFacadeBase
     {
-        public override Task<string> GetSelfIdAsync() => Task.FromResult("10001");
+        public override Task<string> GetSelfIdAsync() => Task.FromResult(context.InstanceId == "second" ? "10002" : "10001");
         public override Task<object?> GetLoginInfoAsync() => Task.FromResult<object?>(new { instance_id = context.InstanceId });
     }
 

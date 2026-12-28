@@ -21,25 +21,35 @@ public static class OneBotInstanceBinding
 
         if (config.Instances.Count != 0 && !string.IsNullOrWhiteSpace(config.InstanceId))
             throw new InvalidOperationException("Configure either instance_id or instances, not both.");
-        if (config.Instances.Count > 1 && !string.IsNullOrWhiteSpace(config.SelfId) && config.SelfId != "0")
+        var targets = config.ReverseWebSocketTargets ?? [];
+        var scopedIds = targets.Where(t => t.Enabled && !string.IsNullOrWhiteSpace(t.InstanceId))
+            .Select(t => t.InstanceId!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var configured = config.Instances;
+        if (configured.Count == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(config.InstanceId))
+                configured = [new() { InstanceId = config.InstanceId }];
+            else if (scopedIds.Length > 0 && !config.Http.Enabled && !config.ForwardWebSocket.Enabled)
+            {
+                // Never infer additional recipients for an existing shared outbound connection.
+                if (config.ReverseWebSocket.Enabled || config.HttpTargets.Count > 0 ||
+                    targets.Any(t => t.Enabled && string.IsNullOrWhiteSpace(t.InstanceId)))
+                    throw new InvalidOperationException("Specify instances explicitly when mixing shared and instance-specific reverse WebSocket targets.");
+                configured = scopedIds.Select(id => new OneBotServerInstanceConfig { InstanceId = id }).ToArray();
+            }
+            else if (availableInstances.Count == 1)
+                configured = [new() { InstanceId = availableInstances[0].Id }];
+            else
+                throw new InvalidOperationException("OneBot requires instance_id or instances with distinct ports. For reverse-only targets, disable http and forward_web_socket and specify instance_id on each target.");
+        }
+        if (configured.Count > 1 && !string.IsNullOrWhiteSpace(config.SelfId) && config.SelfId != "0")
             throw new InvalidOperationException("self_id cannot be shared across multiple adapter instances; leave it as '0' so each instance resolves its own login ID.");
 
-        (string? InstanceId, string? Host, int? Port, string? AccessToken)[] configured = config.Instances.Count != 0
-            ? config.Instances.Select(entry => (InstanceId: (string?)entry.InstanceId, entry.Host, entry.Port, entry.AccessToken)).ToArray()
-            : new[] { (string.IsNullOrWhiteSpace(config.InstanceId) ? null : config.InstanceId, (string?)null, (int?)null, (string?)null) };
-
-        if (config.Instances.Count == 0 && configured[0].InstanceId is null)
-        {
-            if (availableInstances.Count != 1)
-                throw new InvalidOperationException("OneBot instance_id is required when the host has zero or multiple adapter instances.");
-            configured[0].InstanceId = availableInstances[0].Id;
-        }
-
-        var result = new List<BoundOneBotInstance>(configured.Length);
+        var result = new List<BoundOneBotInstance>(configured.Count);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (instanceIdValue, hostOverride, portOverride, accessTokenOverride) in configured)
+        foreach (var entry in configured)
         {
-            var instanceId = instanceIdValue;
+            var instanceId = entry.InstanceId;
             if (string.IsNullOrWhiteSpace(instanceId))
                 throw new InvalidOperationException("Every OneBot instances entry must specify instance_id.");
             instanceId = instanceId.Trim();
@@ -50,8 +60,8 @@ public static class OneBotInstanceBinding
             if (instance is null)
                 throw new InvalidOperationException($"Configured OneBot adapter instance '{instanceId}' is not loaded.");
             instanceId = instance.Id;
-            var host = NormalizeHost(hostOverride ?? config.Host);
-            var port = portOverride ?? config.Port;
+            var host = NormalizeHost(entry.Host ?? config.Host);
+            var port = entry.Port ?? config.Port;
             if (port is < 1 or > 65535)
                 throw new InvalidOperationException($"OneBot listener port for adapter instance '{instanceId}' must be between 1 and 65535.");
 
@@ -64,11 +74,17 @@ public static class OneBotInstanceBinding
                 Instances = [],
                 Host = host,
                 Port = port,
-                AccessToken = accessTokenOverride ?? config.AccessToken,
+                AccessToken = entry.AccessToken ?? config.AccessToken,
+                ReverseWebSocketTargets = targets.Where(t => string.IsNullOrWhiteSpace(t.InstanceId) ||
+                    string.Equals(t.InstanceId.Trim(), instanceId, StringComparison.OrdinalIgnoreCase)).ToArray(),
                 Storage = config.Storage with { MessageIdRegistryPath = storagePath }
             };
             result.Add(new BoundOneBotInstance(instanceId, scopedConfig));
         }
+
+        foreach (var id in scopedIds)
+            if (!seen.Contains(id))
+                throw new InvalidOperationException($"Reverse WebSocket target references unbound OneBot instance '{id}'. Check instance_id and instances.");
 
         ValidateEndpointConflicts(result);
         return result;
