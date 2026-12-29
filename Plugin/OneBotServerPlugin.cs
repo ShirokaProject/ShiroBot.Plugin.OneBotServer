@@ -12,7 +12,7 @@ namespace ShiroBot.Plugin.OneBotServer.Plugin;
 [BotPlugin(
     "OneBotServer",
     Name = "OneBot Server",
-    Version = "0.2.16",
+    Version = "0.2.17",
     Author = "ShirokaProject",
     Models = [BotPlatform.QQ],
     Category = PluginCategory.Utility,

@@ -696,6 +696,40 @@ public sealed class OneBotRuntimeAndServiceTests
         Assert.AreEqual(2, runtime.StopCount);
     }
 
+    [TestMethod]
+    public async Task Runtime_StartsGracefullyWhenAdapterNotYetStarted()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var facade = new NotStartedFacade();
+        var runtime = new OneBotServerRuntime(facade, directory);
+        var config = DisabledConfig() with { SelfId = "0" };
+
+        await runtime.StartAsync(config, CancellationToken.None);
+        await runtime.PublishAsync(new MessageEvent
+        {
+            Platform = "qq",
+            SelfId = "319824741",
+            MessageId = "88",
+            Channel = Channel.Group("77"),
+            Sender = new User("66"),
+            Segments = [new TextSegment("hello")],
+        }, config.EventFormat, CancellationToken.None);
+        await runtime.StopAsync(CancellationToken.None);
+
+        Assert.AreEqual(1, facade.SelfIdCalls);
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+    }
+
+    private sealed class NotStartedFacade : OneBotContextFacadeBase
+    {
+        public int SelfIdCalls { get; private set; }
+        public override Task<string> GetSelfIdAsync()
+        {
+            SelfIdCalls++;
+            return Task.FromException<string>(new InvalidOperationException("Lagrange 适配器尚未启动。"));
+        }
+    }
+
     private static OneBotServerConfig DisabledConfig() => new()
     {
         Enabled = true,

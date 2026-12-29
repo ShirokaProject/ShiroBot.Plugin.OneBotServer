@@ -104,6 +104,8 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
     public async Task PublishAsync(BotEvent source, OneBotEventFormatConfig format, CancellationToken cancellationToken)
     {
         var state = _state ?? throw new InvalidOperationException("The OneBot runtime is not started.");
+        if (_selfId == 0 && long.TryParse(source.SelfId, NumberStyles.None, CultureInfo.InvariantCulture, out var liveSelfId) && liveSelfId > 0)
+            _selfId = liveSelfId;
         var eventWithSelfId = source.SelfId is null ? source with { SelfId = _selfId.ToString(CultureInfo.InvariantCulture) } : source;
         if (!_reportSelfMessage && eventWithSelfId is MessageEvent incomingMessage && OneBotEventMapper.IsSelfSender(incomingMessage))
             return;
@@ -182,6 +184,10 @@ public sealed class OneBotServerRuntime(IOneBotContextFacade context, string plu
             if (!string.IsNullOrWhiteSpace(selfId) && selfId != "0") return selfId;
         }
         catch (NotSupportedException) { }
+        catch (InvalidOperationException ex)
+        {
+            BotLog.Info($"OneBot Server 启动时适配器尚未就绪，暂使用配置 self_id ({config.SelfId}) 等待适配器上线：{ex.Message}");
+        }
         return config.SelfId;
     }
 

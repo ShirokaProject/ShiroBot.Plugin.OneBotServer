@@ -100,8 +100,15 @@ public sealed class OneBotContextFacade(IBotContext context) : IOneBotContextFac
     public Task<bool> CanSendRecordAsync() => Task.FromResult(true);
     public async Task<object?> GetStatusAsync()
     {
-        _ = await GetSelfIdAsync();
-        return new { online = true, good = true };
+        try
+        {
+            _ = await GetSelfIdAsync();
+            return new { online = true, good = true };
+        }
+        catch (InvalidOperationException)
+        {
+            return new { online = false, good = true };
+        }
     }
     public Task CleanCacheAsync()
     {
